@@ -5,3 +5,5 @@ site/
 .env
 *.pyc
 .pytest_cache/
+research_notes/
+reports/
