@@ -87,7 +87,7 @@ In the repo, go to **Settings → Secrets and variables → Actions → New repo
 | `SCHWAB_APP_KEY` | Your Schwab app key (same as the old app) |
 | `SCHWAB_APP_SECRET` | Your Schwab app secret |
 | `SCHWAB_CALLBACK_URL` | `https://athallarsen.github.io/swing-board/login.html` |
-| `STATE_KEY` | A random key. Generate one with `python3 -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())"`. **Never change it**: changing it loses the history. |
+| `STATE_KEY` | A long random password (30+ characters), e.g. one your phone's password manager suggests. **Never change it**: changing it loses the history. |
 | `SITE_PASSPHRASE` | The passphrase you'll type on your phone. Make it long. |
 | `NTFY_TOPIC` | Optional. A long random name, e.g. `swing-7f3k9q2x`. Subscribe to it in the ntfy app. |
 

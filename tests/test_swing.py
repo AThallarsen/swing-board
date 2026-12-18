@@ -26,6 +26,8 @@ def test_state_and_site_encryption_round_trip():
     key = base64.b64encode(os.urandom(32)).decode()
     blob = crypto.encrypt_state({"a": 1}, key)
     assert crypto.decrypt_state(blob, key) == {"a": 1} and b'"a"' not in blob
+    pw = "Xk7#pQ2-mVr9-Lz4w-Ty8e-Hb3n-Jc6s"  # a password-manager password works too
+    assert crypto.decrypt_state(crypto.encrypt_state({"b": 2}, pw), pw) == {"b": 2}
     env = crypto.encrypt_site({"value": 4766.62}, "correct horse")
     assert "4766" not in json.dumps(env)
     assert crypto.decrypt_site(env, "correct horse") == {"value": 4766.62}

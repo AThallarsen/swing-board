@@ -5,6 +5,7 @@
   decrypt it with Web Crypto after you type the passphrase. Anyone else sees random bytes.
 """
 import base64
+import hashlib
 import json
 import os
 
@@ -17,10 +18,16 @@ _MAGIC = b"SB1"
 
 
 def _state_key(key_b64: str) -> bytes:
-    key = base64.b64decode(key_b64)
-    if len(key) != 32:
-        raise ValueError("STATE_KEY must be 32 random bytes, base64-encoded")
-    return key
+    """32 random bytes in base64, or any long random password (hashed to 32 bytes)."""
+    try:
+        key = base64.b64decode(key_b64, validate=True)
+        if len(key) == 32:
+            return key
+    except ValueError:
+        pass
+    if len(key_b64) < 20:
+        raise ValueError("STATE_KEY is too short: use a random password of 30+ characters")
+    return hashlib.sha256(key_b64.encode()).digest()
 
 
 def encrypt_state(obj: dict, key_b64: str) -> bytes:
