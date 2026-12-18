@@ -266,6 +266,23 @@ def earnings_for(symbols, today: str) -> dict:
     return out
 
 
+def backtest_lab() -> dict | None:
+    """The latest backtest (from the Backtest workflow), slimmed for the page."""
+    p = STATE_DIR / "backtest.json"
+    if not p.exists():
+        return None
+    try:
+        r = json.loads(p.read_text())
+    except ValueError:
+        return None
+    keep = ("n", "avgR", "ci95R", "winRate", "avgRetPct", "profitFactor", "avgDays")
+    return {"window": r.get("window"), "data": r.get("data"), "spy": r.get("spy"), "notes": r.get("notes"), "at": r.get("at"),
+            "variants": [{"name": v["name"], "signals": {k: v["signals"].get(k) for k in keep},
+                          "holdout": {k: v["holdout"].get(k) for k in keep}, "account": v.get("account"), "dsr": v.get("dsr"),
+                          "eras": v.get("eras"), "bySetup": {s: {k: x.get(k) for k in keep} for s, x in (v.get("bySetup") or {}).items()}}
+                         for v in r.get("variants") or []]}
+
+
 def login_reminder(login: dict, today: str) -> None:
     """Push a reminder (once a day) when the 7-day Schwab login is about to run out."""
     hrs = login.get("login_expires_in_hours")
@@ -400,6 +417,7 @@ async def run(mode: str) -> dict:
            {p["symbol"] for p in ((payload.get("bot") or {}).get("positions") or [])}
     payload["earnings"] = earnings_for(syms, today)
     payload["collected"] = collected.summary(COLLECTED) if COLLECTED else None
+    payload["lab"] = backtest_lab()
     payload["tuner"] = {k: (storage.get("meta", "swing_backtest") or {}).get(k) for k in ("frozen", "wouldChange", "at")}
     payload.update({"builtAt": time.time(), "mode": mode, "errors": errors, "demo": config.DEMO_MODE, "login": login,
                     "schwab": {"appKey": config.APP_KEY, "callbackUrl": config.CALLBACK_URL},

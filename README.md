@@ -81,6 +81,7 @@ The **Auto** tab lets the app trade a set amount of money in Schwab by itself.
 | Friday after 4:15 | **Grade**: weekly list, setups and predictions. |
 | After the close | **Collect**: option snapshots, earnings dates, index levels. |
 | Saturday | **Tune**: backtest report (changes paused). |
+| When you start it | **Backtest**: the full historical test below. |
 
 GitHub's scheduled runs can start late, sometimes by 10–20 minutes. You can also start a run from the app's **Settings** page.
 
@@ -149,6 +150,18 @@ What's gone:
 - the Ask Claude chat.
 
 Everything here comes from rules and numbers, so it costs nothing to run.
+
+## Backtest
+
+**Actions → Backtest → Run workflow** replays the rules on about 20 years of daily Schwab prices. It uses the stocks that were actually in the S&P 500 and Nasdaq-100 on each date, so delisted names count too. The membership history comes from unliftedq/index-constitution (MIT license).
+
+- It reuses the app's own indicator and setup code. Signals come at the close and fill the next day. A stop counts before a target on the same day, and gaps fill at the open. Costs are 4 bps per side, plus 7 more on stops.
+- It compares today's rules with each proposed change: mean-reversion exits, dropping the MACD turn or breakouts, skipping heavy-volume dips, RSI(2) dips, the weak-market filter, momentum ranking, and all of them together.
+- Results are split by era, and 2025 onward is held out. It also shows a $1,000 account with the bot's sizing, SPY buy-and-hold, and a luck-adjusted (deflated) Sharpe.
+- A change is adopted only if it wins in most eras **and** in the holdout. Nothing changes automatically.
+- The first run downloads the history (about 30–60 minutes). Later runs reuse the cache. Results appear under **More → Record → Backtest lab**.
+
+Locally: `.venv/bin/python run_backtest.py --demo` runs it on made-up prices.
 
 ## Development
 

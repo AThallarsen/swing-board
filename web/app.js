@@ -323,6 +323,7 @@ function record() {
     ${rec.journal.map((j) => `<tr><td>${esc(j.symbol)}</td><td>${esc(j.closed)}</td><td class="${tone(j.returnPct)}">${pct(j.returnPct, 1)}</td>
       <td>${j.r != null ? num(j.r) : "—"}</td><td>${esc(j.setup || "held")}</td></tr>`).join("")}</table></div>` : `<p class="muted">None yet. When you sell a holding, it lands here.</p>`}
   </section>
+  ${labCard()}
   <section class="card"><h2>Rule changes</h2>
     ${D.tuner?.frozen !== false ? `<p class="small"><b>Self-tuning is paused.</b> About 30 trades per half-year is too few to tell a better setting from luck,
       so it reports what it <i>would</i> change and changes nothing until the backtest proves the tuner helps.</p>
@@ -331,6 +332,39 @@ function record() {
     ${(rules.history || []).map((v) => `<p class="small"><b>v${v.version}</b>${v.active ? " (in use)" : ""} · ${esc(v.note)} <span class="muted">${v.created_at ? ago(v.created_at) : ""}</span></p>`).join("")}
     <h3>Trait weights (playbook) v${rules.playbook?.version ?? 1}</h3>
     ${(rules.playbookHistory || []).map((v) => `<p class="small"><b>v${v.version}</b>${v.active ? " (in use)" : ""} · ${esc(v.note)}</p>`).join("") || `<p class="small muted">Starting weights.</p>`}
+  </section>`;
+}
+
+function labCard() {
+  const L = D.lab;
+  if (!L) return `<section class="card"><h2>Backtest lab</h2><p class="small muted">No backtest yet. On GitHub: Actions → Backtest → Run workflow
+    (needs the Schwab login). It replays today's rules and each proposed change on ~20 years of daily prices, using who was really
+    in the S&P 500 / Nasdaq-100 at the time.</p></section>`;
+  const r1 = (x) => (x == null ? "—" : (x > 0 ? "+" : "") + num(x));
+  const base = L.variants[0] || {};
+  return `<section class="card"><h2>Backtest lab</h2>
+    <p class="small muted">${esc(L.window?.start)} to ${esc(L.window?.end)} · ${L.data?.symbols} stocks · results from ${esc(L.window?.holdoutStart)} on are a holdout no rule was tuned on.
+      SPY buy-and-hold: ${plain(L.spy?.cagrPct)} a year, worst drop ${plain(L.spy?.maxDrawdownPct)}.</p>
+    ${L.variants.map((v, i) => `<div class="item">
+      <div class="item-head"><span>${i === 0 ? "<b>Today's rules</b>" : esc(v.name)}</span>
+        <span class="num ${tone(v.account?.cagrPct)}" style="white-space:nowrap">${pct(v.account?.cagrPct, 1)} <span class="muted small">/yr</span></span></div>
+      <div class="facts">
+        ${fact("Trades", v.signals.n ?? "—")}
+        ${fact("Avg per trade", `<span class="${tone(v.signals.avgR)}">${r1(v.signals.avgR)}R</span>${v.signals.ci95R != null ? ` <span class="muted">±${num(v.signals.ci95R)}</span>` : ""}`)}
+        ${fact("Wins", `${v.signals.winRate ?? "—"}%`)}
+        ${fact("$1k account: worst drop", plain(v.account?.maxDrawdownPct))}
+        ${fact("Holdout (unseen)", `<span class="${tone(v.holdout.avgR)}">${r1(v.holdout.avgR)}R</span> <span class="muted">(${v.holdout.n ?? 0})</span>`)}
+        ${fact("Luck-adjusted", v.dsr != null ? `${Math.round(v.dsr * 100)}% real` : "—")}
+      </div></div>`).join("")}
+    <details><summary>Today's rules by setup and era</summary>
+      <p class="small">${Object.entries(base.bySetup || {}).map(([k, s]) => `${esc(k)}: ${s.n} trades, ${r1(s.avgR)}R`).join(" · ")}</p>
+      <p class="small">${(base.eras || []).map((e) => `${esc(e.era)}: ${r1(e.avgR)}R (${e.n})`).join(" · ")}</p></details>
+    <details><summary>How to read this</summary><ul class="small">
+      <li>R = profit divided by the risk at entry. "±" is the 95% range: if two versions' ranges overlap a lot, the difference may be luck.</li>
+      <li>Avg R isn't comparable between exit styles (dip-buy exits use a wider emergency stop), so the $1k account column is the fair comparison.</li>
+      <li>A change is worth adopting only if it beats today's rules in most eras <i>and</i> in the holdout.</li>
+      <li>"Luck-adjusted" is the deflated Sharpe ratio: the chance the account's edge is real after allowing for how many versions were tried.</li>
+      ${(L.notes || []).map((n) => `<li>${esc(n)}</li>`).join("")}</ul></details>
   </section>`;
 }
 

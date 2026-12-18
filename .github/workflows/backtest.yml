@@ -1,0 +1,66 @@
+# Backtest the live rules and the proposed changes on ~20 years of Schwab daily data, using who was really in
+# the S&P 500 / Nasdaq-100 at each date. Start it by hand (Actions > Backtest > Run workflow). The first run
+# downloads the history (~20-30 min); later runs reuse it. Results show in the app (Record > Backtest lab)
+# after the next build, and as a table in this workflow's log.
+name: Backtest
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: backtest
+  cancel-in-progress: false
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: .state/state.enc
+          key: state-${{ github.run_id }}
+          restore-keys: state-
+      - uses: actions/cache/restore@v4
+        with:
+          path: .state/tokens.enc
+          key: tokens-${{ github.run_id }}
+          restore-keys: tokens-
+      - name: Restore downloaded price history
+        uses: actions/cache/restore@v4
+        with:
+          path: .bt/hist.json.gz
+          key: bthist-${{ github.run_id }}
+          restore-keys: bthist-
+      - name: Backtest
+        run: python run_backtest.py --out .state/backtest.json
+        env:
+          SCHWAB_APP_KEY: ${{ secrets.SCHWAB_APP_KEY }}
+          SCHWAB_APP_SECRET: ${{ secrets.SCHWAB_APP_SECRET }}
+          SCHWAB_CALLBACK_URL: ${{ secrets.SCHWAB_CALLBACK_URL }}
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+          SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+      - name: Keep the price history for next time (only when it was downloaded)
+        if: always() && hashFiles('.bt/fresh') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .bt/hist.json.gz
+          key: bthist-${{ github.run_id }}
+      - uses: actions/cache/save@v4
+        with:
+          path: .state/backtest.json
+          key: btresult-${{ github.run_id }}
+      - name: Show it in the app
+        run: gh workflow run build.yml -R "$GITHUB_REPOSITORY" -f mode=quick
+        env:
+          GH_TOKEN: ${{ github.token }}
