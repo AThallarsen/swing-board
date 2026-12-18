@@ -7,3 +7,4 @@ site/
 .pytest_cache/
 research_notes/
 reports/
+.bt/
