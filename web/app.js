@@ -31,7 +31,8 @@ const fact = (label, value) => `<div><div class="label">${esc(label)}</div><div 
 const SECTIONS = [
   { key: "home", label: "Home", icon: "⌂", primary: true },
   { key: "trades", label: "Trades", icon: "⇅", primary: true },
-  { key: "week", label: "Week", icon: "★", primary: true },
+  { key: "auto", label: "Auto", icon: "◈", primary: true },
+  { key: "week", label: "Week", icon: "★" },
   { key: "portfolio", label: "Portfolio", icon: "◎", primary: true },
   { key: "market", label: "Market", icon: "↗" },
   { key: "record", label: "Record", icon: "✓" },
@@ -115,7 +116,7 @@ function buildNav() {
 function route() {
   if (!D) return;
   const key = location.hash.replace(/^#/, "") || "home";
-  const views = { home, trades, week, portfolio, market, record, settings, more };
+  const views = { home, trades, auto, week, portfolio, market, record, settings, more };
   const fn = views[key] || home;
   const sec = SECTIONS.find((s) => s.key === key);
   $$("[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === key || (b.dataset.tab === "more" && sec && !sec.primary)));
@@ -129,6 +130,7 @@ function bind() {
   $$("[data-go]").forEach((x) => (x.onclick = () => (location.hash = x.dataset.go)));
   const s = $("#settingsForm");
   if (s) bindSettings();
+  if ($("#botControls")) bindAuto();
 }
 
 // ---------------------------------------------------------------- views
@@ -154,6 +156,7 @@ function home() {
       <div class="kpi"><div class="label">Holdings</div><div class="value">${(D.portfolio?.positions || []).length}</div></div>
     </div>
   </section>
+  ${botCard()}
   <section class="card"><h2>Do this</h2>
     ${act.length || entries.length ? "" : `<p class="muted">Nothing to change right now. Every holding has a stop; the rules will flag it if one is hit.</p>`}
     ${act.map((h) => `<div class="item"><div class="item-head"><span class="sym">${esc(h.symbol)}</span>${chip(h.action, ACTION[h.action])}</div>
@@ -365,6 +368,171 @@ function bindSettings() {
       b.textContent = "Started. Tap ↻ in a few minutes.";
     } catch (e) { b.textContent = e.message; }
   }));
+}
+
+// ---------------------------------------------------------------- auto-trader
+const WANT = "sbBotWant";
+
+function botWant() {
+  // The settings to send next: what the last build applied, plus anything sent since that hasn't been applied yet.
+  const b = D.bot || {};
+  const applied = { ts: b.control?.ts || 0, enabled: !!b.enabled, live: !!b.live, accountId: b.accountId || null,
+    resetId: b.control?.resetId || null, amount: b.start || null };
+  try {
+    const w = JSON.parse(localStorage.getItem(WANT) || "null");
+    if (w && w.ts > applied.ts && Date.now() / 1000 - w.ts < 3600) return { ...w, waiting: true };
+  } catch { /* ignore */ }
+  return applied;
+}
+
+async function seal(obj, pass) {
+  const enc = new TextEncoder();
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const base = await crypto.subtle.importKey("raw", enc.encode(pass), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 310000, hash: "SHA-256" },
+    base, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, enc.encode(JSON.stringify(obj))));
+  const b = (u) => btoa(String.fromCharCode(...u));
+  return { v: 1, salt: b(salt), iter: 310000, iv: b(iv), ct: b(ct) };
+}
+
+async function sendBot(changes) {
+  const { waiting, ...base } = botWant();
+  const want = { ...base, ...changes, ts: Date.now() / 1000 };
+  const env = await seal(want, localStorage.getItem("sbPass") || "");
+  await ghDispatch("control.yml", { command: JSON.stringify(env) });
+  localStorage.setItem(WANT, JSON.stringify(want));
+}
+
+function botChips(b, w) {
+  return `${chip(w.enabled ? "add" : "keep", w.enabled ? "On" : "Off")} ${chip(w.live ? "sell" : "hold", w.live ? "Real money" : "Practice")}`;
+}
+
+function botCard() {
+  const b = D.bot;
+  if (!b || !b.start) return "";
+  const w = botWant();
+  return `<section class="card"><div class="item-head"><h2>Auto-trader</h2><span>${botChips(b, w)}</span></div>
+    <div class="num"><b>${money(b.equity)}</b> <span class="${tone(b.pnl)}">${signed(b.pnl)} (${pct(b.pnlPct)})</span>
+      <span class="muted">from ${whole(b.start)}</span></div>
+    <p class="small muted">${b.positions.length} open trade${b.positions.length === 1 ? "" : "s"}${b.pending.length ? `, ${b.pending.length} buy order${b.pending.length > 1 ? "s" : ""} waiting` : ""}.</p>
+    <button class="btn small" data-go="auto">Open →</button></section>`;
+}
+
+function auto() {
+  const b = D.bot;
+  if (!b) return `<section class="card"><h2>Auto-trader</h2><p class="muted">It appears after the next run.</p></section>`;
+  const w = botWant();
+  const inTrades = b.positions.reduce((a, p) => a + (p.value || 0), 0);
+  const accts = b.accounts || [];
+  const acctName = (accts.find((a) => a.id === (w.accountId || b.accountId)) || {}).name;
+  return `
+  <section class="card">
+    <div class="item-head"><h2>Auto-trader</h2><span>${botChips(b, w)}</span></div>
+    ${b.start ? `<div class="hero-label">Its money now</div>
+    <div class="hero num">${money(b.equity)}</div>
+    <div class="num ${tone(b.pnl)}">${signed(b.pnl)} (${pct(b.pnlPct)}) <span class="muted">since you set ${whole(b.start)}</span></div>
+    <div class="kpis">
+      <div class="kpi"><div class="label">Ready to spend</div><div class="value">${money(b.cash)}</div></div>
+      <div class="kpi"><div class="label">In trades</div><div class="value">${money(inTrades)}</div></div>
+      <div class="kpi"><div class="label">Settling (next day)</div><div class="value">${money(b.unsettled)}</div></div>
+      <div class="kpi"><div class="label">In buy orders</div><div class="value">${money(b.reserved)}</div></div>
+    </div>
+    <p class="small muted">${b.stats.trades ? `${b.stats.trades} closed trades · ${b.stats.winRate}% wins · average ${num(b.stats.avgR)}R` : "No closed trades yet."}
+      ${acctName ? ` · Trades in ${esc(acctName)}` : ""}</p>`
+    : `<p>Pick an amount below and press <b>Set amount</b>, then turn it on. It starts in <b>practice</b>: pretend orders against real prices, so you can watch it first.</p>`}
+    ${b.paused ? `<p class="warn">${esc(b.paused)}</p>` : ""}
+    ${w.waiting ? `<p class="warn small">Sent. It applies in 1–3 minutes: tap ↻ at the top to check.</p>` : ""}
+  </section>
+
+  <section class="card" id="botControls"><h2>Controls</h2>
+    ${!ghToken() ? `<p class="warn small">Add your GitHub token in Settings first: the buttons send your settings through it.</p>` : ""}
+    ${accts.length > 1 ? `<div class="field"><label for="botAcct">Account it trades in</label>
+      <select id="botAcct" ${b.positions.length || b.pending.length ? "disabled" : ""}>
+        <option value="">Choose…</option>
+        ${accts.map((a) => `<option value="${esc(a.id)}" ${a.id === w.accountId ? "selected" : ""}>${esc(a.name)} · ${whole(a.cashForTrading)} cash</option>`).join("")}
+      </select></div>` : ""}
+    <div class="stack"><button class="btn primary" id="botToggle" ${!w.amount ? "disabled" : ""}>${w.enabled ? "Turn off" : "Turn on"}</button></div>
+    <p class="small muted">Off = no new buys (unfilled buy orders are cancelled). Open trades keep their stop-loss and target at Schwab.</p>
+    <form id="botReset" class="field" style="margin-top:14px">
+      <label for="botAmt">${b.start ? "Reset its money to" : "Amount it can trade with"}</label>
+      <div class="stack"><input id="botAmt" type="number" min="50" step="1" inputmode="decimal" value="${esc(w.amount || 500)}" style="max-width:140px">
+        <button class="btn">${b.start ? "Reset" : "Set amount"}</button></div>
+    </form>
+    <p class="small muted">The amount is a running total: wins add to it, losses come out of it. Reset sets it back to the number above
+      and clears its record. Open trades keep running and count inside the new amount.</p>
+    <div class="stack" style="margin-top:14px">${w.live
+      ? `<button class="btn" id="botLive" data-live="0" ${b.positions.length || b.pending.length ? "disabled" : ""}>Back to practice</button>`
+      : `<button class="btn" id="botLive" data-live="1" ${!b.start ? "disabled" : ""}>Switch to real money</button>`}</div>
+    <p class="small muted">${w.live ? "Real orders go to Schwab. To go back to practice, its open trades must close first."
+      : "Practice places pretend orders against live prices. Switching to real money clears practice trades and starts real trading with the same amount."}</p>
+    <p class="small" id="botMsg"></p>
+  </section>
+
+  <section class="card"><h2>Open trades</h2>
+    ${b.positions.length ? b.positions.map((p) => `<div class="item">
+      <div class="item-head"><span class="sym">${esc(p.symbol)}</span><span class="num ${tone(p.pnl)}">${signed(p.pnl)} (${pct(p.pnlPct)})</span></div>
+      <div class="facts">${fact("Shares", p.qty)}${fact("Bought", money(p.entry))}${fact("Now", money(p.price))}
+        ${fact("Stop", money(p.stop))}${fact("Target", money(p.target))}${fact("Since", esc(p.since))}</div>
+      ${p.closing ? `<p class="small warn">Selling (${esc(p.closeReason || "")}).</p>` : p.protected === false ? `<p class="small warn">Stop/target not in place: it re-places them next run.</p>` : ""}
+    </div>`).join("") : `<p class="muted">None.</p>`}
+    ${b.pending.length ? `<h3>Buy orders waiting</h3>${b.pending.map((p) => `<div class="item"><div class="item-head"><span class="sym">${esc(p.symbol)}</span>
+      <span class="small">${p.qty} up to ${money(p.limit)}</span></div><p class="small muted">Stop ${money(p.stop)} · target ${money(p.target)} · cancels at the close if not filled.</p></div>`).join("")}` : ""}
+  </section>
+
+  <section class="card"><h2>Closed trades</h2>
+    ${b.closed.length ? `<div class="scroll"><table class="t"><tr><th>Stock</th><th>Closed</th><th>Why</th><th>P/L</th><th>R</th></tr>
+      ${b.closed.map((c) => `<tr><td>${esc(c.symbol)}</td><td>${esc(c.closed)}</td><td>${esc(c.reason)}</td>
+        <td class="${tone(c.pnl)}">${signed(c.pnl)}</td><td>${num(c.r)}</td></tr>`).join("")}</table></div>` : `<p class="muted">None yet.</p>`}
+  </section>
+
+  <section class="card"><h2>What it did</h2>
+    ${b.log.length ? b.log.slice(0, 30).map((l) => `<div class="small ${l.level === "warn" ? "warn" : ""}" style="padding:4px 0">
+      <span class="muted">${new Date(l.t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span> ${esc(l.text)}</div>`).join("")
+      : `<p class="muted">Nothing yet.</p>`}
+  </section>
+
+  <section class="card"><h2>How it trades</h2>
+    <ul class="small">
+      <li>Buys only the app's swing setups, and only while the price is inside the setup's buy range, between 9:45 am and 3:50 pm ET.</li>
+      <li>Each trade risks up to ${b.rules.riskPct}% of its money (less in a weak market) and uses at most ${b.rules.maxPositionPct}% of it.
+        Up to ${b.rules.maxTrades} trades at once (fewer when the market grade is low). No fractional shares.</li>
+      <li>Every buy carries its own stop-loss and target, held at Schwab (good-till-cancelled). Trades stay protected even if a run is late.</li>
+      <li>The stop trails up as the price rises. A trade that runs out of time is sold.</li>
+      <li>It never uses margin, never touches stocks you own yourself, and waits for sale money to settle (next business day) before reusing it.</li>
+      <li>Small margin accounts: it stops buying after 2 day trades in 5 days, to stay clear of the pattern-day-trader rule.</li>
+    </ul>
+    <p class="small muted">It checks every 30 minutes during the day (GitHub can run late). For an emergency stop, cancel its orders in the Schwab app.</p>
+  </section>`;
+}
+
+function bindAuto() {
+  const msg = $("#botMsg");
+  const go = async (changes, btn) => {
+    if (btn) btn.disabled = true;
+    msg.textContent = "Sending…";
+    try { await sendBot(changes); route(); }
+    catch (e) { msg.textContent = e.message; if (btn) btn.disabled = false; }
+  };
+  const w = botWant();
+  const acct = $("#botAcct");
+  if (acct) acct.onchange = () => acct.value && go({ accountId: acct.value });
+  $("#botToggle").onclick = (e) => {
+    if (!w.enabled && w.live && !confirm(`Turn on REAL-money trading? It will place real orders in Schwab with up to ${whole(w.amount)}.`)) return;
+    go({ enabled: !w.enabled }, e.target);
+  };
+  $("#botReset").onsubmit = (e) => {
+    e.preventDefault();
+    const amount = parseFloat($("#botAmt").value);
+    if (!(amount >= 50)) { msg.textContent = "Use at least $50."; return; }
+    if (D.bot.start && !confirm(`Reset the bot's money to ${whole(amount)} and clear its record?`)) return;
+    go({ amount, resetId: crypto.randomUUID() });
+  };
+  $("#botLive").onclick = (e) => {
+    const live = e.target.dataset.live === "1";
+    if (live && !confirm(`Switch to REAL money? Practice trades are cleared, and ${w.enabled ? "it will start placing real orders in Schwab" : "real orders start once you turn it on"}, using up to ${whole(w.amount)}.`)) return;
+    go({ live }, e.target);
+  };
 }
 
 buildNav();

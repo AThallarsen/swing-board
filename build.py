@@ -25,7 +25,7 @@ import urllib.request
 from datetime import date, datetime
 from pathlib import Path
 
-from engine import (analytics, config, crypto, market_data, market_health, pipeline, portfolio, schwab_client,
+from engine import (analytics, bot, config, crypto, market_data, market_health, pipeline, portfolio, schwab_client,
                     screener, sectors, storage, swing, token_store)
 
 ROOT = Path(__file__).resolve().parent
@@ -93,7 +93,7 @@ async def full(now: datetime, errors: list) -> dict:
     rules = swing.active_rules()["rules"]
     accts = await portfolio.accounts()
     view = portfolio.combine(accts)
-    positions, totals = view["positions"], view["totals"]
+    positions, totals = bot.my_positions(view["positions"], bot.state()), view["totals"]
     held = {p["symbol"] for p in positions}
 
     reg = await pipeline.market_regime()
@@ -147,7 +147,8 @@ async def full(now: datetime, errors: list) -> dict:
     storage.put("meta", {"date": today, "plan": plan, "inputs": inputs, "charts": keep_charts, "setups": ranked[:40],
                          "budget": budget, "risk": slim_risk(risk), "market": reg, "health": slim_health(health),
                          "sectorBoard": board.get("sectors", [])}, "last_full")
-    return {"view": view, "plan": plan, "tracks": tracks, "setups": ranked[:40], "budget": budget}
+    return {"view": view, "plan": plan, "tracks": tracks, "setups": ranked[:40], "budget": budget, "accounts": accts,
+            "charts": charts, "regime": reg["regime"], "mine": held}
 
 
 async def quick(now: datetime, errors: list) -> dict:
@@ -155,8 +156,9 @@ async def quick(now: datetime, errors: list) -> dict:
     today = now.date().isoformat()
     rules = swing.active_rules()["rules"]
     last = storage.get("meta", "last_full") or {}
-    view = portfolio.combine(await portfolio.accounts())
-    positions = view["positions"]
+    accts = await portfolio.accounts()
+    view = portfolio.combine(accts)
+    positions = bot.my_positions(view["positions"], bot.state())
     charts = dict(last.get("charts") or {})
     missing = [p["symbol"] for p in positions if p["symbol"] not in charts]
     if missing:  # something new was bought since this morning
@@ -177,7 +179,8 @@ async def quick(now: datetime, errors: list) -> dict:
     setups = last.get("setups") or []
     for s in setups:
         s["held"] = s["symbol"] in held
-    return {"view": view, "plan": plan, "tracks": tracks, "setups": setups, "budget": last.get("budget")}
+    return {"view": view, "plan": plan, "tracks": tracks, "setups": setups, "budget": last.get("budget"), "accounts": accts,
+            "charts": charts, "regime": regime, "mine": held}
 
 
 async def grade(errors: list) -> dict:
@@ -240,6 +243,42 @@ def push(alerts: list[dict]) -> None:
             print(f"push failed: {type(e).__name__}")
 
 
+CONTROL_FILE = STATE_DIR / "control.json"
+
+
+def read_control() -> dict | None:
+    """The latest settings sent from the phone (the control workflow caches them; tests use BOT_COMMAND)."""
+    raw = os.getenv("BOT_COMMAND") or (CONTROL_FILE.read_text() if CONTROL_FILE.exists() else "")
+    if not raw.strip():
+        return None
+    try:
+        env = json.loads(raw)
+    except ValueError:
+        return None
+    return bot.read_command(env, config.SITE_PASSPHRASE or ("demo" if config.DEMO_MODE else ""))
+
+
+async def run_bot(now: datetime, result: dict, quotes: dict, errors: list) -> dict:
+    s = bot.state()
+    accts = result.get("accounts") or []
+    was_on = s["enabled"]
+    bot.apply_control(s, read_control(), accts, quotes)
+    account = next((a for a in accts if a["id"] == s["accountId"]), None)
+    live = s["live"] and not config.DEMO_MODE
+    broker = bot.SchwabBroker(s["accountId"]) if live and account else bot.PaperBroker(quotes, now.date().isoformat())
+    if s["live"] and not account and (s["positions"] or s["pending"] or s["enabled"]):
+        errors.append("auto-trader: its account wasn't found in this Schwab login; skipped this run.")
+    else:
+        errors.extend(await bot.step(s, broker, now, account, quotes, result.get("setups") or [], result.get("charts") or {},
+                                     result.get("regime") or "neutral", set(result.get("mine") or []),
+                                     swing.active_rules()["rules"]))
+    if was_on and not s["enabled"] or (not s["enabled"] and s["pending"]):
+        await bot.turn_off_cleanup(s, broker, errors)
+    bot.save(s)
+    print(f"auto-trader: {'on' if s['enabled'] else 'off'}, {'real' if s['live'] else 'practice'}")
+    return bot.summary(s, quotes, accts)
+
+
 # --------------------------------------------------------------------------- main
 
 async def run(mode: str) -> dict:
@@ -282,11 +321,17 @@ async def run(mode: str) -> dict:
         quotes = {}
         try:
             wl = pipeline.current_list() or {}
-            syms = list({p["symbol"] for p in wl.get("picks", [])} | {s["symbol"] for s in result.get("setups") or []} | {"SPY"})
+            syms = list({p["symbol"] for p in wl.get("picks", [])} | {s["symbol"] for s in result.get("setups") or []} | {"SPY"}
+                        | set(bot.state()["positions"]))
             quotes = await market_data.fundamentals(syms)
         except Exception as e:
             errors.append(f"quotes: {str(e)[:150]}")
         last = storage.get("meta", "last_full") or {}
+        try:
+            payload["bot"] = await run_bot(now, result, quotes, errors)
+        except Exception as e:
+            traceback.print_exc()
+            errors.append(f"auto-trader: {type(e).__name__}: {str(e)[:200]}")
         swing.with_cash(result.get("setups") or [], result["view"]["totals"].get("cash") or 0)
         al = swing.alerts(result["plan"], result.get("setups") or [], quotes, (result.get("budget") or {}).get("maxOpenTrades", 5))
         fresh = swing.new_alerts(al, today)

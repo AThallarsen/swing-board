@@ -29,3 +29,4 @@ table.t th { color: var(--text-2); font-weight: 600; }
 .small { font-size: 13px; }
 details > summary { cursor: pointer; color: var(--text-2); font-size: 13px; margin-top: 8px; }
 .code { font-family: var(--mono); background: var(--surface-2); padding: 8px 10px; border-radius: 8px; overflow-wrap: anywhere; font-size: 12px; }
+.field select { width: 100%; max-width: 100%; box-sizing: border-box; }

@@ -46,6 +46,12 @@ jobs:
           path: .state/tokens.enc
           key: tokens-${{ github.run_id }}
           restore-keys: tokens-
+      - name: Restore auto-trader settings from the phone
+        uses: actions/cache/restore@v4
+        with:
+          path: .state/control.json
+          key: control-${{ github.run_id }}
+          restore-keys: control-
       - name: Build
         run: python build.py --mode "$MODE"
         env:

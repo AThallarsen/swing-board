@@ -1,0 +1,36 @@
+# Auto-trader settings from your phone (on/off, practice/real, reset amount, account).
+# The settings arrive sealed with your passphrase, so the public log shows only random bytes, and only
+# someone who knows the passphrase can make a valid one. They're saved as the newest "control" cache
+# (the newest one always wins), then a quick build applies them.
+name: Auto-trader control
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "Sealed settings from the app (not readable without the passphrase)"
+        required: true
+
+permissions:
+  contents: read
+  actions: write        # to start the build that applies the settings
+
+jobs:
+  control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Save the sealed settings
+        run: |
+          mkdir -p .state
+          python3 -c 'import json,os; e=json.loads(os.environ["CMD"]); assert set(e)>={"salt","iter","iv","ct"}; open(".state/control.json","w").write(json.dumps(e))'
+        env:
+          CMD: ${{ inputs.command }}
+      - uses: actions/cache/save@v4
+        with:
+          path: .state/control.json
+          key: control-${{ github.run_id }}
+      - name: Apply them now
+        run: gh workflow run build.yml -R "$GITHUB_REPOSITORY" -f mode=quick
+        env:
+          GH_TOKEN: ${{ github.token }}

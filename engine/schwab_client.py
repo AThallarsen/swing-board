@@ -122,6 +122,16 @@ async def _get(url: str, params: dict | None = None):
     return r.json() if r.content else None
 
 
+async def _send(method: str, url: str, body: dict | None = None) -> httpx.Response:
+    token = await _access_token()
+    r = await _request(method, url, json=body, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+    if r.status_code == 401:
+        raise SchwabAuthError("Schwab rejected the access token. Reconnect your account.")
+    if r.status_code >= 400:
+        raise SchwabAPIError(r.status_code, f"Schwab order error {r.status_code}: {r.text[:300]}")
+    return r
+
+
 def _schwab_time(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
@@ -268,6 +278,36 @@ async def get_orders(days: int) -> list[dict]:
     return [normalize_order(o) for o in data or []]
 
 
+# --------------------------------------------------------------------------- trading (used only by the auto-trader)
+
+async def place_order(account_hash: str, body: dict) -> str:
+    """Returns the new order's id (Schwab puts it at the end of the Location header)."""
+    r = await _send("POST", f"{config.TRADER_BASE}/accounts/{account_hash}/orders", body)
+    loc = r.headers.get("location") or r.headers.get("Location") or ""
+    oid = loc.rstrip("/").rsplit("/", 1)[-1]
+    if not oid.isdigit():
+        raise SchwabAPIError(500, "Schwab accepted the order but didn't return its id.")
+    return oid
+
+
+async def get_order(account_hash: str, order_id: str) -> dict:
+    return await _get(f"{config.TRADER_BASE}/accounts/{account_hash}/orders/{order_id}") or {}
+
+
+async def cancel_order(account_hash: str, order_id: str) -> None:
+    await _send("DELETE", f"{config.TRADER_BASE}/accounts/{account_hash}/orders/{order_id}")
+
+
+async def market_open_today(day: str) -> bool | None:
+    """Is the stock market open today (holidays included)? None if Schwab didn't say."""
+    data = await _get(f"{config.MARKET_BASE}/markets", {"markets": "equity", "date": day}) or {}
+    for group in data.values():
+        for v in (group or {}).values():
+            if isinstance(v, dict) and "isOpen" in v:
+                return bool(v["isOpen"])
+    return None
+
+
 # --------------------------------------------------------------------------- normalize
 
 def mask(number: str | None) -> str:
@@ -296,7 +336,20 @@ def normalize_account(raw: dict, hash_by_number: dict, quotes: dict | None = Non
             "unrealizedPL": unrealized,
         },
         "positions": sorted(positions, key=lambda p: -(p["marketValue"] or 0)),
+        "trading": trading_info(acct, total),
     }
+
+
+def trading_info(acct: dict, total: float) -> dict:
+    """What the auto-trader needs: settled cash it may spend (never margin) and the day-trade count."""
+    bal = acct.get("currentBalances", {})
+    typ = acct.get("type")
+    if typ == "CASH":
+        cash = (bal.get("cashAvailableForTrading") or 0) - (bal.get("unsettledCash") or 0)
+    else:  # margin: only real cash, never borrowed buying power
+        cash = min(bal.get("cashBalance") or 0, bal.get("availableFunds", bal.get("cashBalance")) or 0)
+    return {"type": typ, "cashForTrading": max(0.0, round(cash, 2)), "roundTrips": acct.get("roundTrips") or 0,
+            "closingOnly": bool(acct.get("isClosingOnlyRestricted")), "value": total}
 
 
 def normalize_position(p: dict, account_value: float, quote: dict | None = None) -> dict:

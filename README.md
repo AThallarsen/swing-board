@@ -23,6 +23,49 @@ on your phone and type your passphrase to see it.
 - **Self-tuning**: every Saturday it backtests stop and target settings and the scoring weights. It only changes a setting when the change wins in both halves of the test.
 - **Alerts** (optional): a push to your phone through the free ntfy app. Alerts carry only symbols and percentages, never dollar amounts.
 
+## Auto-trader
+
+The **Auto** tab lets the app trade a set amount of money in Schwab by itself.
+
+**Controls**
+- **Set amount / Reset**: the money it may trade with, e.g. $500.
+- **On / Off**: turns new buys on or off.
+- **Practice / Real money**: it starts in practice, which places pretend orders against live prices. Watch it for a week or two before switching to real money.
+- **Account**: which account it trades in, if you have more than one.
+
+**The running amount**
+- If $500 becomes $600, it has $600 to trade with. If it becomes $400, it has $400.
+- Only **Reset** sets the amount back.
+- On Reset, open trades keep running and count inside the new amount.
+
+**Off**
+- Turning it off stops new buys and cancels buy orders that haven't filled.
+- Open trades keep their stop-loss and target at Schwab.
+
+**How it trades**
+- It only buys the app's swing setups, and only when the price is in the buy range, between 9:45 am and 3:50 pm ET.
+- Each trade risks up to 2% of its money, less when the market is weak.
+- A trade uses at most a third of its money, and it holds at most 3 trades at once. It never buys fractional shares.
+- Each buy is a limit order that, once filled, places its own stop-loss and target at Schwab, good-till-cancelled. Trades stay protected even if GitHub runs late.
+- The stop trails up as the price rises. A trade that hits its time limit is sold at market.
+
+**Safety rules**
+- It never uses margin and never buys a stock you own yourself.
+- It waits for sale money to settle (next business day) before reusing it, so a cash account avoids good-faith violations.
+- It never spends more than the account's cash.
+- In a margin account under $25k, it stops buying after 2 day trades in 5 days.
+- It pauses itself if its numbers ever look wrong.
+
+**Settings from your phone**
+- Your settings travel as a message sealed with your passphrase, through the `Auto-trader control` workflow.
+- The public logs show only random bytes. Only someone with the passphrase can change them.
+- Each message carries the complete settings, so the newest one always wins.
+- They take effect in 1–3 minutes.
+- **Emergency stop:** cancel the bot's orders in the Schwab app.
+
+**Before using real money**
+- Your Schwab developer app must include the **Accounts and Trading Production** API product. Placing orders needs it.
+
 ## Schedule (weekdays, US Eastern)
 
 | When | What runs |

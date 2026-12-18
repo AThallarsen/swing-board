@@ -47,6 +47,7 @@ def _account(acct_id, name, typ, holdings, cash):
             "unrealizedPL": round(sum(p["unrealizedPL"] for p in positions), 2),
         },
         "positions": sorted(positions, key=lambda p: -p["marketValue"]),
+        "trading": {"type": typ, "cashForTrading": cash, "roundTrips": 0, "closingOnly": False, "value": round(value, 2)},
     }
 
 
