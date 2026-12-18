@@ -112,3 +112,13 @@ def test_refuses_to_publish_without_a_passphrase():
     env.update(DEMO_MODE="", SCHWAB_APP_KEY="k", SCHWAB_APP_SECRET="s", STATE_KEY=base64.b64encode(os.urandom(32)).decode())
     r = subprocess.run([sys.executable, "build.py", "--mode", "quick"], cwd=ROOT, env=env, capture_output=True, text=True)
     assert r.returncode != 0 and "SITE_PASSPHRASE" in (r.stderr + r.stdout)
+
+
+def test_unencrypted_demo_state_left_from_before_the_secrets_is_ignored():
+    state = ROOT / ".state"
+    state.mkdir(exist_ok=True)
+    (state / "state.enc").write_text('{"meta": {}}')
+    env = {**os.environ, "DEMO_MODE": "1", "SITE_PASSPHRASE": "pw", "STATE_KEY": base64.b64encode(os.urandom(32)).decode()}
+    r = subprocess.run([sys.executable, "build.py", "--mode", "quick"], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert "starting fresh" in r.stdout

@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 PBKDF2_ITERATIONS = 310_000
 _MAGIC = b"SB1"
+STATE_MAGIC = _MAGIC
 
 
 def _state_key(key_b64: str) -> bytes:

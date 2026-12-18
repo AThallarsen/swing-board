@@ -51,6 +51,9 @@ def load_state() -> None:
         except Exception as e:  # first run, or the site isn't up yet
             print(f"state: starting fresh ({type(e).__name__})")
     data = {}
+    if blob and config.STATE_KEY and not blob.startswith(crypto.STATE_MAGIC):
+        print("state: ignoring unencrypted demo data saved before the secrets were added; starting fresh")
+        blob = None
     if blob:
         try:
             data = crypto.decrypt_state(blob, config.STATE_KEY) if config.STATE_KEY else json.loads(blob)
