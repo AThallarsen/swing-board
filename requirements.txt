@@ -1,0 +1,4 @@
+httpx==0.29.0
+cryptography==46.0.3
+tzdata==2026.6
+pytest==9.0.2

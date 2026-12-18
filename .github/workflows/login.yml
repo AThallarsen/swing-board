@@ -1,0 +1,45 @@
+# The weekly Schwab login. The site's login page starts this with Schwab's one-time code.
+# The code expires fast, so exchanging it is the very first step, with nothing installed before it.
+name: Schwab login
+
+on:
+  workflow_dispatch:
+    inputs:
+      code:
+        description: "Schwab's one-time code (or the whole address Schwab sent you back to)"
+        required: true
+
+permissions:
+  contents: read
+  actions: write        # to start a build once the login is saved
+
+jobs:
+  login:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Hide the code in the logs
+        run: echo "::add-mask::$CODE"
+        env:
+          CODE: ${{ inputs.code }}
+      - uses: actions/checkout@v7
+      - name: Exchange the code
+        run: python3 login.py exchange
+        env:
+          CODE: ${{ inputs.code }}
+          SCHWAB_APP_KEY: ${{ secrets.SCHWAB_APP_KEY }}
+          SCHWAB_APP_SECRET: ${{ secrets.SCHWAB_APP_SECRET }}
+          SCHWAB_CALLBACK_URL: ${{ secrets.SCHWAB_CALLBACK_URL }}
+      - run: pip install --quiet cryptography
+      - name: Encrypt the login
+        run: python3 login.py seal
+        env:
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+      - uses: actions/cache/save@v4
+        with:
+          path: .state/tokens.enc
+          key: tokens-${{ github.run_id }}
+      - name: Rebuild the site with fresh data
+        run: gh workflow run build.yml -f mode=auto
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <title>Schwab login · Swing Board</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="swing.css">
+</head>
+<body>
+  <main class="lock card" id="box"><h2>Schwab login</h2><p id="msg">Saving your login…</p></main>
+  <script type="module">
+    import { ghDispatch, ghToken, latestRun, repo } from "./github.js";
+    const msg = document.getElementById("msg");
+    const box = document.getElementById("box");
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+    const code = new URLSearchParams(location.search).get("code");
+    // remove the code from the address bar and history right away
+    history.replaceState(null, "", location.pathname);
+    const say = (html) => (msg.innerHTML = html);
+
+    async function run() {
+      if (!code) return say(`No code from Schwab here. Start from <a href="./#settings">Settings → Log in to Schwab</a>.`);
+      if (!ghToken()) {
+        return say(`This device has no GitHub token yet, so it can't hand the code to GitHub.
+          Add one in <a href="./#settings">Settings</a>, then log in again. (Schwab's code expires within a minute.)`);
+      }
+      const started = Date.now();
+      try {
+        await ghDispatch("login.yml", { code });
+      } catch (e) {
+        return say(`Couldn't start the login workflow: ${esc(e.message)}`);
+      }
+      say("Code sent. GitHub is saving your login…");
+      for (let i = 0; i < 40; i++) {
+        await new Promise((r) => setTimeout(r, 4000));
+        const run = await latestRun("login.yml", started);
+        if (!run) continue;
+        if (run.status !== "completed") { say(`GitHub is saving your login… (${esc(run.status)})`); continue; }
+        if (run.conclusion === "success") {
+          return say(`<span class="up">Logged in.</span> The site is rebuilding with fresh data. It's ready in about 5 minutes.
+            <br><br><a class="btn primary" href="./">Back to Swing Board</a>`);
+        }
+        return say(`<span class="down">The login didn't go through.</span> Most often Schwab's code expired before GitHub started.
+          Try again: <a href="./#settings">Settings → Log in to Schwab</a>.
+          <br><br><a href="${esc(run.html_url)}">See what happened on GitHub</a>`);
+      }
+      say(`Still waiting on GitHub. Check <a href="https://github.com/${esc(repo().full)}/actions">the Actions tab</a>.`);
+    }
+    run();
+  </script>
+</body>
+</html>

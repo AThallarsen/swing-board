@@ -1,0 +1,31 @@
+/* Swing Board additions on top of the trading hub's styles */
+.layout { max-width: 980px; margin: 0 auto; }
+@media (min-width: 900px) { .layout { display: grid; grid-template-columns: 190px 1fr; gap: 16px; padding: 16px; } }
+.main { padding: 12px 16px; }
+@media (min-width: 900px) { .main { padding: 0; } }
+.act { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 3px 8px; border-radius: 6px; }
+.act-sell { background: rgba(235, 98, 99, .18); color: var(--down); }
+.act-trim { background: rgba(251, 179, 21, .16); color: var(--warning); }
+.act-add, .act-strong_buy, .act-buy { background: rgba(83, 197, 86, .16); color: var(--up); }
+.act-keep, .act-hold { background: var(--surface-2); color: var(--text-2); }
+.item { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.item:last-child { border-bottom: 0; }
+.item-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.item-head .sym { font-weight: 700; font-size: 16px; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px 12px; margin-top: 8px; font-size: 13px; }
+.facts .label { color: var(--text-2); font-size: 11px; }
+.why { margin: 6px 0 0; font-size: 14px; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin: 12px 0; }
+.lock { max-width: 420px; margin: 12vh auto; padding: 0 20px; }
+.bar-track { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.bar-fill { height: 100%; background: var(--accent); }
+table.t { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.t th, table.t td { padding: 6px 4px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+table.t th:first-child, table.t td:first-child { text-align: left; }
+table.t th { color: var(--text-2); font-weight: 600; }
+.scroll { overflow-x: auto; }
+.warn { color: var(--warning); }
+.small { font-size: 13px; }
+details > summary { cursor: pointer; color: var(--text-2); font-size: 13px; margin-top: 8px; }
+.code { font-family: var(--mono); background: var(--surface-2); padding: 8px 10px; border-radius: 8px; overflow-wrap: anywhere; font-size: 12px; }

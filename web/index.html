@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0b0b">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Swing Board">
+  <meta name="robots" content="noindex">
+  <title>Swing Board</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="swing.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Swing Board <span id="modeBadge" class="badge" hidden>DEMO</span></div>
+    <div class="stack"><span id="updated" class="small muted"></span><button id="reload" class="btn small" aria-label="Reload data">↻</button></div>
+  </header>
+  <div class="layout">
+    <nav id="sidebar" class="sidebar" aria-label="Sections"></nav>
+    <div class="main">
+      <div id="banner" class="banner" hidden></div>
+      <main id="view" aria-live="polite"></main>
+    </div>
+  </div>
+  <nav id="tabbar" class="tabbar" aria-label="Sections"></nav>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

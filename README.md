@@ -1,0 +1,112 @@
+# Swing Board
+
+A free swing-trading helper for a Schwab account. There is no server and no AI bill:
+GitHub Actions runs Python on a schedule, reads your Schwab data and free market data,
+applies fixed rules, and publishes an **encrypted** page to GitHub Pages. You open it
+on your phone and type your passphrase to see it.
+
+## What it does
+
+- **Every holding gets a plan**: keep, add, trim or sell, with the reasons in plain words. Every holding also gets a trailing stop that only moves up (highest price − 2.5 ATR).
+- **Swing setups** (pullback, breakout, bounce, trend turn) come with an entry range, a stop, a target, a time limit and a share count. Each trade risks 1% of the account, less when the market is weak:
+
+  | Market | Risk per trade | Max open trades |
+  |---|---|---|
+  | Risk-on | 1% | 6 |
+  | Neutral | 1% | 5 |
+  | Cautious | 0.75% | 3 |
+  | Risk-off | 0.5% | 2 |
+
+  Each setup is tagged *short* (2–5 days) or *medium* (1–3 weeks).
+- **Weekly list**: every Monday it ranks the top 25 stocks. On Friday it grades them against SPY.
+- **Record**: every setup is graded in R (profit ÷ risk). Closed trades go to a journal.
+- **Self-tuning**: every Saturday it backtests stop and target settings and the scoring weights. It only changes a setting when the change wins in both halves of the test.
+- **Alerts** (optional): a push to your phone through the free ntfy app. Alerts carry only symbols and percentages, never dollar amounts.
+
+## Schedule (weekdays, US Eastern)
+
+| When | What runs |
+|---|---|
+| First run after 9:00 | **Full**: account, market, universe scan, setups, holding plans. About 5 minutes. |
+| Every 30 minutes, about 9:00–5:00 | **Quick**: fresh prices, stops and alerts. |
+| Friday after 4:15 | **Grade**: weekly list, setups and predictions. |
+| Saturday | **Tune**: backtest and adjust the rules. |
+
+GitHub's scheduled runs can start late, sometimes by 10–20 minutes. You can also start a run from the app's **Settings** page.
+
+## One-time setup
+
+### 1. Secrets
+In the repo, go to **Settings → Secrets and variables → Actions → New repository secret** and add:
+
+| Name | Value |
+|---|---|
+| `SCHWAB_APP_KEY` | Your Schwab app key (same as the old app) |
+| `SCHWAB_APP_SECRET` | Your Schwab app secret |
+| `SCHWAB_CALLBACK_URL` | `https://athallarsen.github.io/swing-board/login.html` |
+| `STATE_KEY` | A random key. Generate one with `python3 -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())"`. **Never change it**: changing it loses the history. |
+| `SITE_PASSPHRASE` | The passphrase you'll type on your phone. Make it long. |
+| `NTFY_TOPIC` | Optional. A long random name, e.g. `swing-7f3k9q2x`. Subscribe to it in the ntfy app. |
+
+### 2. Pages
+Go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
+
+### 3. Schwab callback
+In the Schwab developer portal, add the `SCHWAB_CALLBACK_URL` above to your app's callback URLs. Schwab may re-review the app after this change.
+
+### 4. GitHub token for the phone
+The app's buttons (Schwab login, Run now) start workflows. They need a token:
+
+1. Go to GitHub → **Settings → Developer settings → Fine-grained tokens → Generate new token**.
+2. Under **Repository access**, choose *Only select repositories* → `swing-board`.
+3. Under **Permissions**, set *Actions* to **Read and write**. Nothing else is needed.
+4. Paste the token into the app's **Settings** page. It is stored only on that phone.
+
+### 5. First run
+1. Go to **Actions → Build → Run workflow** and pick `full`.
+2. Open `https://athallarsen.github.io/swing-board/`, enter the passphrase, and use **Add to Home Screen**.
+3. In **Settings**, tap **Log in to Schwab**. After you approve, Schwab sends you back to `login.html`. That page hands the code to the `login` workflow, which saves the login and starts a build.
+4. Schwab logins last 7 days. The app shows a banner when it's time to log in again.
+
+## How the data stays private
+
+- The repo is public, but it contains **no** account data.
+- The page's data (`data.enc.json`) is encrypted with AES-256-GCM. The key comes from your passphrase through PBKDF2 with 310,000 rounds. Your phone decrypts it.
+- History and Schwab tokens are encrypted with `STATE_KEY` and kept in Actions caches. An encrypted backup copy is also published with the site.
+- The build refuses to publish if `SITE_PASSPHRASE` is missing.
+- The Schwab login code is masked in workflow logs and is useless after one exchange.
+
+## If the Schwab login fails
+
+Schwab login codes expire quickly. If the `login` workflow fails with "invalid_grant", the code probably expired before GitHub started the job. In that case:
+
+1. Try once more.
+2. If it keeps failing, the fix is a tiny free Cloudflare Worker that does the code exchange instantly. Ask for it to be added.
+
+## Compared with the old Claude app
+
+What carries over:
+- the screener engines;
+- market health;
+- the sector board;
+- portfolio risk;
+- the factor pipeline;
+- the weekly list and its grading.
+
+What's gone:
+- written research;
+- news reading;
+- the Ask Claude chat.
+
+Everything here comes from rules and numbers, so it costs nothing to run.
+
+## Development
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+DEMO_MODE=1 SITE_PASSPHRASE=demo .venv/bin/python build.py --mode full   # writes site/
+cd site && python3 -m http.server 8000                                    # passphrase: demo
+.venv/bin/python -m pytest -q tests
+```
+
+Not financial advice. The rules are mechanical and can be wrong. You place every trade yourself.

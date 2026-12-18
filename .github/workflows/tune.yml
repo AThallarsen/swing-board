@@ -1,0 +1,53 @@
+# Saturday self-tuning: tries other stop/target sizes per setup and other playbook weights, and keeps a change
+# only if it does better on past data in both the older and the recent half. Then rebuilds the site.
+name: Weekly tune
+
+on:
+  schedule:
+    - cron: "23 15 * * 6"   # Saturday ~10 am ET
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: state
+  cancel-in-progress: false
+
+jobs:
+  tune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: .state/state.enc
+          key: state-${{ github.run_id }}
+          restore-keys: state-
+      - uses: actions/cache/restore@v4
+        with:
+          path: .state/tokens.enc
+          key: tokens-${{ github.run_id }}
+          restore-keys: tokens-
+      - run: python tune.py
+        env:
+          SCHWAB_APP_KEY: ${{ secrets.SCHWAB_APP_KEY }}
+          SCHWAB_APP_SECRET: ${{ secrets.SCHWAB_APP_SECRET }}
+          SCHWAB_CALLBACK_URL: ${{ secrets.SCHWAB_CALLBACK_URL }}
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+          SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+      - uses: actions/cache/save@v4
+        with:
+          path: .state/state.enc
+          key: state-${{ github.run_id }}
+      - name: Rebuild the site
+        run: gh workflow run build.yml -f mode=quick
+        env:
+          GH_TOKEN: ${{ github.token }}
