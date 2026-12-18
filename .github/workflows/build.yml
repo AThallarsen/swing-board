@@ -46,6 +46,12 @@ jobs:
           path: .state/tokens.enc
           key: tokens-${{ github.run_id }}
           restore-keys: tokens-
+      - name: Restore daily-collected data (earnings dates, option snapshots)
+        uses: actions/cache/restore@v4
+        with:
+          path: .state/collected.enc
+          key: collected-${{ github.run_id }}
+          restore-keys: collected-
       - name: Restore auto-trader settings from the phone
         uses: actions/cache/restore@v4
         with:
@@ -62,6 +68,7 @@ jobs:
           STATE_KEY: ${{ secrets.STATE_KEY }}
           SITE_PASSPHRASE: ${{ secrets.SITE_PASSPHRASE }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          PDT_GUARD: ${{ secrets.PDT_GUARD }}
           SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
       - name: Save state
         uses: actions/cache/save@v4

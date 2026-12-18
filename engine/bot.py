@@ -38,6 +38,8 @@ TRADE_START = 9 * 60 + 45     # no orders in the first 15 minutes of the day ...
 TRADE_END = 15 * 60 + 50      # ... or the last 10
 PDT_LIMIT_VALUE = 25_000
 SANITY_MULTIPLE = 4       # if the bot's money ever reads 4x the start, something is wrong: pause
+KILL_DRAWDOWN = 0.10      # down 10% from its best since the last reset: stop new buys until you turn it back on
+ONE_PER_SECTOR = True     # never two open trades in the same sector
 WORKING = {"AWAITING_PARENT_ORDER", "AWAITING_CONDITION", "AWAITING_STOP_CONDITION", "AWAITING_MANUAL_REVIEW",
            "ACCEPTED", "AWAITING_UR_OUT", "PENDING_ACTIVATION", "QUEUED", "WORKING", "AWAITING_RELEASE_TIME",
            "PENDING_ACKNOWLEDGEMENT", "PENDING_CANCEL", "PENDING_REPLACE", "NEW"}
@@ -170,6 +172,7 @@ def _reset(s: dict, amount: float, quotes: dict, note: str) -> None:
     s["start"] = amount
     s["cash"] = round(amount - in_trades - reserved(s) - unsettled_total(s), 2)
     s["closed"], s["equityHistory"], s["paused"] = [], [], None
+    s["peak"] = amount
     s["resetAt"] = time.time()
     log(s, note + (f" ${in_trades:,.2f} of it is in open trades." if in_trades else ""))
 
@@ -234,7 +237,17 @@ class SchwabBroker:
     def __init__(self, account_id: str):
         self.acct = account_id
 
-    async def place(self, body: dict) -> str:
+    async def place(self, body: dict, entry: bool = False) -> str:
+        """Every order is checked with Schwab's preview first. A buy that fails the check is never sent; a protective
+        sell is still sent if only the preview itself is unavailable."""
+        try:
+            rejects = await schwab_client.preview_order(self.acct, body)
+        except Exception as e:
+            if entry:
+                raise RuntimeError(f"order check unavailable, buy not sent ({str(e)[:120]})")
+            rejects = []
+        if rejects:
+            raise RuntimeError("Schwab's order check rejected it: " + "; ".join(rejects)[:200])
         return await schwab_client.place_order(self.acct, body)
 
     async def order(self, oid: str) -> dict:
@@ -264,7 +277,7 @@ class PaperBroker:
     def _px(self, sym):
         return price_of(self.quotes, sym)
 
-    async def place(self, body: dict) -> str:
+    async def place(self, body: dict, entry: bool = False) -> str:
         oid = "p" + uuid.uuid4().hex[:10]
         storage.put("paper_orders", {"body": body, "status": "WORKING", "placed": self.today, "fills": {}}, oid)
         return oid
@@ -341,7 +354,7 @@ class PaperBroker:
 # --------------------------------------------------------------------------- one run
 
 async def step(s: dict, broker, now: datetime, account: dict | None, quotes: dict, setups: list[dict], charts: dict,
-               regime: str, my_symbols: set[str], rules: dict) -> list[str]:
+               regime: str, my_symbols: set[str], rules: dict, earnings: dict | None = None) -> list[str]:
     """Settle money, follow orders, manage open trades, and (if on) open new ones. Returns errors to show."""
     errors: list[str] = []
     today = now.date().isoformat()
@@ -362,15 +375,21 @@ async def step(s: dict, broker, now: datetime, account: dict | None, quotes: dic
     await _follow_entries(s, broker, today, errors)
     await _follow_trades(s, broker, today, account, quotes, errors)
     if window:
-        await _manage_trades(s, broker, today, quotes, charts, rules, errors)
+        await _manage_trades(s, broker, today, quotes, charts, rules, errors, earnings or {})
 
     eq = equity(s, quotes)
+    s["peak"] = max(s.get("peak") or s["start"], eq)
+    if s["enabled"] and eq < s["peak"] * (1 - KILL_DRAWDOWN):
+        s["paused"] = (f"Stopped new buys: its money fell {KILL_DRAWDOWN:.0%} from its best (${s['peak']:,.2f} to ${eq:,.2f}). "
+                       "Open trades keep their exits. Turn it back on when you're ready.")
+        s["enabled"] = False
+        log(s, s["paused"], "warn")
     if s["start"] and eq > s["start"] * SANITY_MULTIPLE and not s["paused"]:
         s["paused"] = "The bot's money reads far above what it started with; paused to be safe. Check the log, then Reset."
         s["enabled"] = False
         log(s, s["paused"], "warn")
     if s["enabled"] and window:
-        await _open_trades(s, broker, today, account, quotes, setups, regime, my_symbols, errors)
+        await _open_trades(s, broker, today, account, quotes, setups, regime, my_symbols, errors, earnings or {})
 
     hist = [h for h in s["equityHistory"] if h["date"] != today]
     s["equityHistory"] = (hist + [{"date": today, "equity": equity(s, quotes)}])[-400:]
@@ -391,7 +410,7 @@ async def _follow_entries(s, broker, today, errors):
             s["positions"][p["symbol"]] = {
                 "symbol": p["symbol"], "qty": p["qty"], "entry": round(fill, 2), "stop": p["stop"], "initialStop": p["stop"],
                 "target": p["target"], "setup": p["setup"], "style": p["style"], "maxDays": p["maxDays"],
-                "since": today, "exitOrder": oid, "highest": fill}
+                "since": today, "exitOrder": oid, "highest": fill, "sector": p.get("sector")}
             del s["pending"][oid]
             log(s, f"Bought {p['qty']} {p['symbol']} at ${fill:,.2f}. Stop ${p['stop']:,.2f}, target ${p['target']:,.2f}.")
         elif o["status"] in DONE_UNFILLED:
@@ -458,13 +477,19 @@ async def _close(s, broker, sym, p, exit_px, reason, today):
     log(s, f"{word} {sym}: {p['qty']} at ${exit_px:,.2f} ({'+' if pnl >= 0 else '−'}${abs(pnl):,.2f}).")
 
 
-async def _manage_trades(s, broker, today, quotes, charts, rules, errors):
+async def _manage_trades(s, broker, today, quotes, charts, rules, errors, earnings):
     for sym, p in list(s["positions"].items()):
         px = price_of(quotes, sym)
         if not px or p.get("closing"):
             continue
         p["highest"] = max(p.get("highest") or 0, px)
         try:
+            if earnings_before_next_session(earnings.get(sym), today):
+                if not await _cancel_exits(broker, p):
+                    continue
+                p["closing"], p["closeReason"] = await broker.place(market_sell(sym, p["qty"])), "earnings"
+                log(s, f"{sym} reports earnings before the next session: selling now (a stop can't protect against an earnings gap).")
+                continue
             if p.get("maxDays") and business_days(p["since"], today) >= p["maxDays"]:
                 if not await _cancel_exits(broker, p):
                     continue
@@ -509,7 +534,7 @@ async def _cancel_exits(broker, p) -> bool:
     return not still and not pending
 
 
-async def _open_trades(s, broker, today, account, quotes, setups, regime, my_symbols, errors):
+async def _open_trades(s, broker, today, account, quotes, setups, regime, my_symbols, errors, earnings):
     mult, regime_max = swing.REGIME_RISK.get(regime, swing.REGIME_RISK["neutral"])
     slots = min(MAX_TRADES, regime_max) - len(s["positions"]) - len(s["pending"])
     if slots <= 0:
@@ -517,9 +542,12 @@ async def _open_trades(s, broker, today, account, quotes, setups, regime, my_sym
     trading = (account or {}).get("trading") or {}
     if trading.get("closingOnly"):
         return log_once(s, today, "Schwab has this account on closing-only: no new buys.")
-    if trading.get("type") == "MARGIN" and (trading.get("value") or 0) < PDT_LIMIT_VALUE and (trading.get("roundTrips") or 0) >= 2:
+    if trading.get("inCall"):
+        return log_once(s, today, "The account has a margin call: no new buys.")
+    if config.PDT_GUARD and trading.get("type") == "MARGIN" and (trading.get("value") or 0) < PDT_LIMIT_VALUE and (trading.get("roundTrips") or 0) >= 2:
         return log_once(s, today, "Paused new buys: 2 day trades in the last 5 days (pattern-day-trader limit is 3).")
     eq = equity(s, quotes)
+    sectors_used = {p.get("sector") for p in list(s["positions"].values()) + list(s["pending"].values()) if p.get("sector")}
     traded_today = {c["symbol"] for c in s["closed"] if c["closed"] == today} | \
                    {p["symbol"] for p in s["positions"].values() if p["since"] == today}
     for st in setups:
@@ -528,6 +556,10 @@ async def _open_trades(s, broker, today, account, quotes, setups, regime, my_sym
         sym = st["symbol"]
         if sym in s["positions"] or sym in my_symbols or sym in traded_today or any(p["symbol"] == sym for p in s["pending"].values()):
             continue
+        if ONE_PER_SECTOR and st.get("sector") and st["sector"] in sectors_used:
+            continue
+        if earnings_within(earnings.get(sym), today, st["maxDays"]):
+            continue  # would be holding through an earnings report
         px = price_of(quotes, sym)
         if not px or px < MIN_PRICE or not (st["entryLow"] <= px <= st["entryHigh"]):
             continue
@@ -540,7 +572,7 @@ async def _open_trades(s, broker, today, account, quotes, setups, regime, my_sym
         if qty < 1:
             continue
         try:
-            oid = await broker.place(bracket(sym, qty, limit, st["stop"], st["target"]))
+            oid = await broker.place(bracket(sym, qty, limit, st["stop"], st["target"]), entry=True)
         except Exception as e:
             errors.append(f"auto-trader: buy order for {sym} failed ({str(e)[:150]})")
             continue
@@ -548,11 +580,31 @@ async def _open_trades(s, broker, today, account, quotes, setups, regime, my_sym
         s["cash"] = round(s["cash"] - cost, 2)
         s["pending"][oid] = {"symbol": sym, "qty": qty, "limit": limit, "reserved": cost, "stop": st["stop"],
                              "target": st["target"], "setup": st["setup"], "style": st["style"],
-                             "maxDays": st["maxDays"], "placed": today}
+                             "maxDays": st["maxDays"], "placed": today, "sector": st.get("sector")}
         if s["live"]:
             trading["cashForTrading"] = round((trading.get("cashForTrading") or 0) - cost, 2)
         slots -= 1
+        if st.get("sector"):
+            sectors_used.add(st["sector"])
         log(s, f"Placed a buy: {qty} {sym} up to ${limit:,.2f} ({st['label'].lower()}), stop ${st['stop']:,.2f}, target ${st['target']:,.2f}.")
+
+
+def earnings_within(e: dict | None, today: str, trading_days: int) -> bool:
+    """Is there an earnings report from today through the trade's time limit (plus one day of margin)?"""
+    if not e or not e.get("date"):
+        return False
+    if e["date"] < today:
+        return False
+    return business_days(today, e["date"]) <= trading_days + 1
+
+
+def earnings_before_next_session(e: dict | None, today: str) -> bool:
+    """Earnings after today's close, or before tomorrow's open (or a time we don't know): sell today."""
+    if not e or not e.get("date") or e.get("estimated"):
+        return False  # only a confirmed date forces a sale; estimates only block new buys
+    if e["date"] == today:
+        return e.get("time") not in ("pre-market",)  # already reported this morning: nothing to avoid now
+    return e["date"] == next_business_day(date.fromisoformat(today)).isoformat()
 
 
 def log_once(s, today, text):
@@ -611,6 +663,8 @@ def summary(s: dict, quotes: dict, accounts: list[dict]) -> dict:
         "control": {"ts": s["control"].get("ts"), "resetId": s["control"].get("resetId")},
         "accounts": [{"id": a["id"], "name": a["name"], "type": (a.get("trading") or {}).get("type"),
                       "cashForTrading": (a.get("trading") or {}).get("cashForTrading")} for a in accounts],
-        "rules": {"riskPct": RISK_PCT, "maxTrades": MAX_TRADES, "maxPositionPct": round(MAX_POSITION_FRACTION * 100)},
+        "rules": {"riskPct": RISK_PCT, "maxTrades": MAX_TRADES, "maxPositionPct": round(MAX_POSITION_FRACTION * 100),
+                  "killDrawdownPct": round(KILL_DRAWDOWN * 100), "onePerSector": ONE_PER_SECTOR, "pdtGuard": config.PDT_GUARD},
+        "peak": s.get("peak"),
         "resetAt": s.get("resetAt"),
     }

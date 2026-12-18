@@ -212,6 +212,7 @@ async def get_fundamentals(symbols: list[str]) -> dict:
             "changePct": quote.get("netPercentChange"),
             "peRatio": fund.get("peRatio") or None,
             "eps": fund.get("eps"),
+            "lastEarningsDate": (fund.get("lastEarningsDate") or "")[:10] or None,
             "divYield": fund.get("divYield"),
             "high52": high,
             "low52": quote.get("52WeekLow"),
@@ -230,6 +231,7 @@ PRICE_RANGES = {
     "6M": dict(periodType="month", period=6, frequencyType="daily", frequency=1),
     "1Y": dict(periodType="year", period=1, frequencyType="daily", frequency=1),
     "5Y": dict(periodType="year", period=5, frequencyType="weekly", frequency=1),
+    "20Y": dict(periodType="year", period=20, frequencyType="daily", frequency=1),  # backtests
 }
 
 
@@ -288,6 +290,25 @@ async def place_order(account_hash: str, body: dict) -> str:
     if not oid.isdigit():
         raise SchwabAPIError(500, "Schwab accepted the order but didn't return its id.")
     return oid
+
+
+async def preview_order(account_hash: str, body: dict) -> list[str]:
+    """Ask Schwab to check an order without placing it. Returns the reasons it would be rejected (empty = fine)."""
+    try:
+        r = await _send("POST", f"{config.TRADER_BASE}/accounts/{account_hash}/previewOrder", body)
+    except SchwabAPIError as e:
+        if e.status == 400:
+            return [str(e)[:200]]
+        raise
+    data = r.json() if r.content else {}
+    rejects = ((data.get("orderValidationResult") or {}).get("rejects") or [])
+    return [str(x.get("message") or x.get("activityMessage") or x)[:200] for x in rejects]
+
+
+async def get_option_chain(symbol: str, from_date: str, to_date: str, strike_count: int = 24) -> dict:
+    return await _get(f"{config.MARKET_BASE}/chains", {
+        "symbol": symbol, "contractType": "ALL", "strikeCount": strike_count, "includeUnderlyingQuote": "true",
+        "strategy": "SINGLE", "fromDate": from_date, "toDate": to_date}) or {}
 
 
 async def get_order(account_hash: str, order_id: str) -> dict:
@@ -349,7 +370,7 @@ def trading_info(acct: dict, total: float) -> dict:
     else:  # margin: only real cash, never borrowed buying power
         cash = min(bal.get("cashBalance") or 0, bal.get("availableFunds", bal.get("cashBalance")) or 0)
     return {"type": typ, "cashForTrading": max(0.0, round(cash, 2)), "roundTrips": acct.get("roundTrips") or 0,
-            "closingOnly": bool(acct.get("isClosingOnlyRestricted")), "value": total}
+            "closingOnly": bool(acct.get("isClosingOnlyRestricted")), "inCall": bool(acct.get("isInCall")), "value": total}
 
 
 def normalize_position(p: dict, account_value: float, quote: dict | None = None) -> dict:

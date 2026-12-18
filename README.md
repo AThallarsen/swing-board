@@ -20,7 +20,9 @@ on your phone and type your passphrase to see it.
   Each setup is tagged *short* (2–5 days) or *medium* (1–3 weeks).
 - **Weekly list**: every Monday it ranks the top 25 stocks. On Friday it grades them against SPY.
 - **Record**: every setup is graded in R (profit ÷ risk). Closed trades go to a journal.
-- **Self-tuning**: every Saturday it backtests stop and target settings and the scoring weights. It only changes a setting when the change wins in both halves of the test.
+- **Self-tuning (paused)**: every Saturday it backtests stop and target settings and the scoring weights, but for now it only *reports* what it would change. About 30 trades per half-year is too few to tell a better setting from luck. Set the secret `TUNE_ADOPT=1` to let it change rules again once the backtest shows the tuner helps.
+- **Earnings awareness**: upcoming earnings dates come from Nasdaq's calendar, plus an estimate from Schwab's last report date. They show on holdings and setups.
+- **Daily data collection**: after each weekday close, it saves option-price features for every stock, earnings dates and VIX levels, encrypted. Schwab keeps no option history, so the app builds its own to test option-based signals later.
 - **Alerts** (optional): a push to your phone through the free ntfy app. Alerts carry only symbols and percentages, never dollar amounts.
 
 ## Auto-trader
@@ -54,7 +56,11 @@ The **Auto** tab lets the app trade a set amount of money in Schwab by itself.
 - It waits for sale money to settle (next business day) before reusing it, so a cash account avoids good-faith violations.
 - It never spends more than the account's cash.
 - In a margin account under $25k, it stops buying after 2 day trades in 5 days.
-- It pauses itself if its numbers ever look wrong.
+- It pauses itself if its numbers ever look wrong, and stops buying if its money falls 10% from its best since the last reset.
+- It skips stocks that report earnings during the trade's time limit, and sells before a confirmed report.
+- It holds at most one trade per sector.
+- Real orders go through Schwab's order preview first. A buy that fails the check is never sent.
+- The pattern-day-trader guard stays on until Schwab's handling of the 2026 rule change is confirmed. Setting `PDT_GUARD=0` turns it off.
 
 **Settings from your phone**
 - Your settings travel as a message sealed with your passphrase, through the `Auto-trader control` workflow.
@@ -73,7 +79,8 @@ The **Auto** tab lets the app trade a set amount of money in Schwab by itself.
 | First run after 9:00 | **Full**: account, market, universe scan, setups, holding plans. About 5 minutes. |
 | Every 30 minutes, about 9:00–5:00 | **Quick**: fresh prices, stops and alerts. |
 | Friday after 4:15 | **Grade**: weekly list, setups and predictions. |
-| Saturday | **Tune**: backtest and adjust the rules. |
+| After the close | **Collect**: option snapshots, earnings dates, index levels. |
+| Saturday | **Tune**: backtest report (changes paused). |
 
 GitHub's scheduled runs can start late, sometimes by 10–20 minutes. You can also start a run from the app's **Settings** page.
 

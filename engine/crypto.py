@@ -61,3 +61,18 @@ def decrypt_site(env: dict, passphrase: str) -> dict:
     d = lambda x: base64.b64decode(x)  # noqa: E731
     key = derive_site_key(passphrase, d(env["salt"]), env["iter"])
     return json.loads(AESGCM(key).decrypt(d(env["iv"]), d(env["ct"]), None))
+
+
+_MAGIC_BYTES = b"SB2"
+
+
+def encrypt_bytes(data: bytes, key_b64: str) -> bytes:
+    """For large files (compressed snapshots): same key and cipher as the state."""
+    nonce = os.urandom(12)
+    return _MAGIC_BYTES + nonce + AESGCM(_state_key(key_b64)).encrypt(nonce, data, None)
+
+
+def decrypt_bytes(blob: bytes, key_b64: str) -> bytes:
+    if not blob.startswith(_MAGIC_BYTES):
+        raise ValueError("not an encrypted data file")
+    return AESGCM(_state_key(key_b64)).decrypt(blob[3:15], blob[15:], None)

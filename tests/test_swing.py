@@ -3,6 +3,7 @@ import asyncio
 import base64
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -94,6 +95,7 @@ def test_every_holding_gets_a_rule_and_stops_only_move_up():
 
 
 def test_demo_build_writes_only_encrypted_data(tmp_path):
+    shutil.rmtree(ROOT / ".state", ignore_errors=True)
     env = {**os.environ, "DEMO_MODE": "1", "SITE_PASSPHRASE": "pw", "STATE_KEY": base64.b64encode(os.urandom(32)).decode()}
     for mode in ("full", "quick", "grade"):
         r = subprocess.run([sys.executable, "build.py", "--mode", mode], cwd=ROOT, env=env, capture_output=True, text=True)
@@ -108,6 +110,7 @@ def test_demo_build_writes_only_encrypted_data(tmp_path):
 
 
 def test_refuses_to_publish_without_a_passphrase():
+    shutil.rmtree(ROOT / ".state", ignore_errors=True)
     env = {k: v for k, v in os.environ.items() if k not in ("SITE_PASSPHRASE",)}
     env.update(DEMO_MODE="", SCHWAB_APP_KEY="k", SCHWAB_APP_SECRET="s", STATE_KEY=base64.b64encode(os.urandom(32)).decode())
     r = subprocess.run([sys.executable, "build.py", "--mode", "quick"], cwd=ROOT, env=env, capture_output=True, text=True)
@@ -116,7 +119,8 @@ def test_refuses_to_publish_without_a_passphrase():
 
 def test_unencrypted_demo_state_left_from_before_the_secrets_is_ignored():
     state = ROOT / ".state"
-    state.mkdir(exist_ok=True)
+    shutil.rmtree(state, ignore_errors=True)
+    state.mkdir()
     (state / "state.enc").write_text('{"meta": {}}')
     env = {**os.environ, "DEMO_MODE": "1", "SITE_PASSPHRASE": "pw", "STATE_KEY": base64.b64encode(os.urandom(32)).decode()}
     r = subprocess.run([sys.executable, "build.py", "--mode", "quick"], cwd=ROOT, env=env, capture_output=True, text=True)

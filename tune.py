@@ -10,6 +10,7 @@ data in BOTH the older and the recent half, so it can't just fit one stretch of 
 At most one playbook change and one rules change per week. Every change is a new version with its evidence.
 """
 import asyncio
+import os
 import itertools
 import time
 
@@ -68,6 +69,11 @@ def stat(rs: list[float]) -> dict:
             "winRate": round(100 * sum(r > 0 for r in rs) / len(rs)) if rs else None}
 
 
+# Frozen by default: ~30 trades per half-window is too few to tell a better setting from luck (see the research
+# report). It still runs and reports what it *would* change; set TUNE_ADOPT=1 to let it change the rules again.
+ADOPT = os.getenv("TUNE_ADOPT") == "1"
+
+
 async def tune_setups(hist: dict) -> dict:
     doc = swing.active_rules()
     rules = doc["rules"]
@@ -101,9 +107,11 @@ async def tune_setups(hist: dict) -> dict:
                 new_setups[kind]["enabled"] = True
             changes.append(f"{kind}: stop {cfg['stopAtr']}→{best[0]} ATR, target {cfg['targetR']}→{best[1]}R "
                            f"({cur[0]['avgR']}→{best[2]['avgR']}R older, {cur[1]['avgR']}→{best[3]['avgR']}R recent)")
-    storage.put("meta", {"at": time.time(), "report": report, "signals": len(sigs)}, "swing_backtest")
+    storage.put("meta", {"at": time.time(), "report": report, "signals": len(sigs), "frozen": not ADOPT,
+                         "wouldChange": changes if not ADOPT else []}, "swing_backtest")
     if changes:
-        swing.save_rules({**rules, "setups": new_setups}, "; ".join(changes), "weekly tune", {"report": report})
+        if ADOPT:
+            swing.save_rules({**rules, "setups": new_setups}, "; ".join(changes), "weekly tune", {"report": report})
     return {"changes": changes, "report": report}
 
 
@@ -136,7 +144,8 @@ async def tune_playbook() -> dict:
     test = await pipeline.test_change(c["weights"])
     if not test["passed"]:
         return {"changed": False, "best": c["note"], "why": "failed the full test (logged weeks)"}
-    pipeline.save_playbook(c["weights"], c["note"], "weekly tune", {"before": base["all"], "after": r["all"]})
+    if ADOPT:
+        pipeline.save_playbook(c["weights"], c["note"], "weekly tune", {"before": base["all"], "after": r["all"]})
     return {"changed": True, "change": c["note"], "before": base["all"], "after": r["all"]}
 
 

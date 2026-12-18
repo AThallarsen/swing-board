@@ -26,6 +26,12 @@ const ago = (ts) => {
 const RATING = { strong_buy: "Strong buy", buy: "Buy", hold: "Hold" };
 const ACTION = { sell: "Sell", trim: "Trim", add: "Add", keep: "Keep" };
 const chip = (cls, text) => `<span class="act act-${cls}">${esc(text)}</span>`;
+const earn = (sym) => {
+  const e = D?.earnings?.[sym];
+  if (!e) return "";
+  const when = new Date(e.date + "T12:00").toLocaleDateString([], { month: "short", day: "numeric" });
+  return `<span class="pill ${e.days <= 10 ? "warn" : ""}">Earnings ${e.estimated ? "~" : ""}${when}${e.estimated ? " (est.)" : ""}</span>`;
+};
 const fact = (label, value) => `<div><div class="label">${esc(label)}</div><div class="num">${value}</div></div>`;
 
 const SECTIONS = [
@@ -181,6 +187,7 @@ function setupList(list, compact = false) {
   return list.map((s) => `<div class="item">
     <div class="item-head"><span><span class="sym">${esc(s.symbol)}</span> <span class="small muted">${esc(s.description || "")}</span></span>
       <span class="pill">${esc(s.style === "short" ? "Short" : "Medium")} · ${esc(s.styleLabel)}</span></div>
+    ${earn(s.symbol) ? `<div class="chips">${earn(s.symbol)}${D.earnings[s.symbol].days <= s.maxDays + 1 ? ` <span class="small warn">Reports during this trade's time limit: the auto-trader skips it.</span>` : ""}</div>` : ""}
     <p class="why">${esc(s.label)}${s.quality?.length ? ` <span class="muted">(${esc(s.quality.join(", "))})</span>` : ""}</p>
     <div class="facts">
       ${fact("Buy range", `${money(s.entryLow)}–${money(s.entryHigh)}`)}
@@ -249,6 +256,7 @@ function portfolio() {
     ${plan.map((h) => `<div class="item">
       <div class="item-head"><span><span class="sym">${esc(h.symbol)}</span> <span class="small muted">${plain(h.weightPct)} of account</span></span>${chip(h.action, ACTION[h.action])}</div>
       <p class="why">${esc(h.why.join(" "))}</p>
+      ${earn(h.symbol) ? `<div class="chips">${earn(h.symbol)}${D.earnings[h.symbol].days <= 3 ? ` <span class="small warn">A stop can't protect against an earnings gap: decide before the report.</span>` : ""}</div>` : ""}
       <div class="facts">
         ${fact("Price", money(h.price))}
         ${fact("Stop", `${money(h.stop)}${h.stopDistancePct != null ? ` <span class="muted">(${plain(h.stopDistancePct)} away)</span>` : ""}`)}
@@ -316,7 +324,10 @@ function record() {
       <td>${j.r != null ? num(j.r) : "—"}</td><td>${esc(j.setup || "held")}</td></tr>`).join("")}</table></div>` : `<p class="muted">None yet. When you sell a holding, it lands here.</p>`}
   </section>
   <section class="card"><h2>Rule changes</h2>
-    <p class="small muted">Each Saturday the app tests other stop/target sizes and trait weights on past data and keeps a change only if it does better in both the older and the recent half.</p>
+    ${D.tuner?.frozen !== false ? `<p class="small"><b>Self-tuning is paused.</b> About 30 trades per half-year is too few to tell a better setting from luck,
+      so it reports what it <i>would</i> change and changes nothing until the backtest proves the tuner helps.</p>
+      ${(D.tuner?.wouldChange || []).length ? `<p class="small muted">Would have changed: ${esc(D.tuner.wouldChange.join("; "))}</p>` : ""}`
+      : `<p class="small muted">Each Saturday the app tests other stop/target sizes and trait weights on past data and keeps a change only if it does better in both the older and the recent half.</p>`}
     ${(rules.history || []).map((v) => `<p class="small"><b>v${v.version}</b>${v.active ? " (in use)" : ""} · ${esc(v.note)} <span class="muted">${v.created_at ? ago(v.created_at) : ""}</span></p>`).join("")}
     <h3>Trait weights (playbook) v${rules.playbook?.version ?? 1}</h3>
     ${(rules.playbookHistory || []).map((v) => `<p class="small"><b>v${v.version}</b>${v.active ? " (in use)" : ""} · ${esc(v.note)}</p>`).join("") || `<p class="small muted">Starting weights.</p>`}
@@ -349,7 +360,19 @@ function settings() {
   <section class="card"><h2>Run now</h2>
     <div class="stack"><button class="btn" data-run="quick">↻ Prices &amp; plan (~2 min)</button><button class="btn" data-run="full">◆ Full analysis (~8 min)</button></div>
     <p class="small muted">Normally it runs by itself: the full analysis each weekday morning and price checks every 30 minutes until the close.</p></section>
+  <section class="card"><h2>Data collection</h2>${collectedCard()}</section>
   <section class="card"><h2>This device</h2><button id="forget" class="btn">Lock (forget the passphrase)</button></section>`;
+}
+
+function collectedCard() {
+  const c = D.collected;
+  if (!c || !c.snapshotDays) return `<p class="small muted">Starts after the first weekday close with a Schwab login: option prices for every stock,
+    upcoming earnings dates and VIX levels, saved daily (Schwab keeps no option history, so the app builds its own to test option signals later).</p>`;
+  const sy = Object.entries(c.symbols || {});
+  return `<p class="small">${c.snapshotDays} day${c.snapshotDays > 1 ? "s" : ""} of option snapshots (${esc(c.firstDay)} to ${esc(c.lastDay)}, ${c.stocksLastDay} stocks on the last day).
+    Earnings dates: ${c.earningsKnown} confirmed, ${c.earningsEstimated} estimated.</p>
+    ${sy.length ? `<p class="small muted">Index symbols Schwab serves: ${sy.map(([k, v]) => `${esc(k)} ${v ? "✓" : "✗"}`).join(" · ")}</p>` : ""}
+    <p class="small muted">Option signals need about a year of history before they can be trusted.</p>`;
 }
 
 function bindSettings() {
@@ -472,6 +495,7 @@ function auto() {
   <section class="card"><h2>Open trades</h2>
     ${b.positions.length ? b.positions.map((p) => `<div class="item">
       <div class="item-head"><span class="sym">${esc(p.symbol)}</span><span class="num ${tone(p.pnl)}">${signed(p.pnl)} (${pct(p.pnlPct)})</span></div>
+      ${earn(p.symbol) ? `<div class="chips">${earn(p.symbol)}</div>` : ""}
       <div class="facts">${fact("Shares", p.qty)}${fact("Bought", money(p.entry))}${fact("Now", money(p.price))}
         ${fact("Stop", money(p.stop))}${fact("Target", money(p.target))}${fact("Since", esc(p.since))}</div>
       ${p.closing ? `<p class="small warn">Selling (${esc(p.closeReason || "")}).</p>` : p.protected === false ? `<p class="small warn">Stop/target not in place: it re-places them next run.</p>` : ""}
@@ -500,7 +524,10 @@ function auto() {
       <li>Every buy carries its own stop-loss and target, held at Schwab (good-till-cancelled). Trades stay protected even if a run is late.</li>
       <li>The stop trails up as the price rises. A trade that runs out of time is sold.</li>
       <li>It never uses margin, never touches stocks you own yourself, and waits for sale money to settle (next business day) before reusing it.</li>
-      <li>Small margin accounts: it stops buying after 2 day trades in 5 days, to stay clear of the pattern-day-trader rule.</li>
+      <li>It skips stocks that report earnings during the trade's time limit, and sells before a confirmed report (a stop can't protect against an earnings gap).</li>
+      <li>At most one trade per sector. If its money falls ${b.rules.killDrawdownPct ?? 10}% from its best since the last reset, it stops buying until you turn it back on.</li>
+      <li>Real orders are checked with Schwab's order preview first; a buy that fails the check is never sent.</li>
+      ${b.rules.pdtGuard === false ? "" : `<li>Small margin accounts: it stops buying after 2 day trades in 5 days (pattern-day-trader guard, kept until Schwab's handling of the 2026 rule change is confirmed).</li>`}
     </ul>
     <p class="small muted">It checks every 30 minutes during the day (GitHub can run late). For an emergency stop, cancel its orders in the Schwab app.</p>
   </section>`;

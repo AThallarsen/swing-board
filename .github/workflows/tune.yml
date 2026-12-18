@@ -38,6 +38,7 @@ jobs:
           restore-keys: tokens-
       - run: python tune.py
         env:
+          TUNE_ADOPT: ${{ secrets.TUNE_ADOPT }}
           SCHWAB_APP_KEY: ${{ secrets.SCHWAB_APP_KEY }}
           SCHWAB_APP_SECRET: ${{ secrets.SCHWAB_APP_SECRET }}
           SCHWAB_CALLBACK_URL: ${{ secrets.SCHWAB_CALLBACK_URL }}

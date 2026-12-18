@@ -1,0 +1,54 @@
+# Every weekday after the close: option features for the whole universe, upcoming earnings dates and index
+# levels, saved encrypted. Schwab keeps no option history, so this is how the option signals can be tested later.
+# Uses the saved Schwab login but never changes the main state.
+name: Daily data collection
+
+on:
+  schedule:
+    - cron: "25 21 * * 1-5"   # ~4:25 pm ET in winter, 5:25 pm in summer
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: .state/state.enc
+          key: state-${{ github.run_id }}
+          restore-keys: state-
+      - uses: actions/cache/restore@v4
+        with:
+          path: .state/tokens.enc
+          key: tokens-${{ github.run_id }}
+          restore-keys: tokens-
+      - uses: actions/cache/restore@v4
+        with:
+          path: .state/collected.enc
+          key: collected-${{ github.run_id }}
+          restore-keys: collected-
+      - run: python collect.py
+        env:
+          SCHWAB_APP_KEY: ${{ secrets.SCHWAB_APP_KEY }}
+          SCHWAB_APP_SECRET: ${{ secrets.SCHWAB_APP_SECRET }}
+          SCHWAB_CALLBACK_URL: ${{ secrets.SCHWAB_CALLBACK_URL }}
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+          SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+      - uses: actions/cache/save@v4
+        with:
+          path: .state/collected.enc
+          key: collected-${{ github.run_id }}

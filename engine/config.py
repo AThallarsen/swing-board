@@ -11,6 +11,9 @@ CALLBACK_URL = os.getenv("SCHWAB_CALLBACK_URL", "").strip()
 STATE_KEY = os.getenv("STATE_KEY", "").strip()            # encrypts the saved state (history, Schwab login)
 SITE_PASSPHRASE = os.getenv("SITE_PASSPHRASE", "").strip()  # encrypts what the site shows; you type it on your phone
 NTFY_TOPIC = os.getenv("NTFY_TOPIC", "").strip()            # optional push alerts (ntfy.sh)
+# The $25k pattern-day-trader rule was approved for removal in 2026, but how Schwab applies the change is not
+# confirmed, so the auto-trader keeps its guard unless PDT_GUARD=0.
+PDT_GUARD = os.getenv("PDT_GUARD", "1") != "0"
 
 # No Schwab app key: demo data, so the site can be built and tested without an account.
 DEMO_MODE = not (APP_KEY and APP_SECRET) or os.getenv("DEMO_MODE") == "1"

@@ -25,7 +25,7 @@ import urllib.request
 from datetime import date, datetime
 from pathlib import Path
 
-from engine import (analytics, bot, config, crypto, market_data, market_health, pipeline, portfolio, schwab_client,
+from engine import (analytics, bot, collected, config, crypto, market_data, market_health, pipeline, portfolio, schwab_client,
                     screener, sectors, storage, swing, token_store)
 
 ROOT = Path(__file__).resolve().parent
@@ -247,6 +247,42 @@ def push(alerts: list[dict]) -> None:
 
 
 CONTROL_FILE = STATE_DIR / "control.json"
+COLLECTED: dict = {}   # daily-collected data (earnings dates, option snapshots); read-only here
+
+
+def earnings_for(symbols, today: str) -> dict:
+    """Upcoming earnings per symbol for the page: {sym: {date, estimated, days}} within ~5 weeks."""
+    out = {}
+    for sym in symbols:
+        e = (COLLECTED.get("earnings") or {}).get(sym)
+        if not e or not e.get("date"):
+            continue
+        d = e.get("estimate") or e["date"]
+        if d < today:
+            continue
+        days = bot.business_days(today, d)
+        if days <= 25:
+            out[sym] = {"date": d, "time": e.get("time"), "estimated": bool(e.get("estimated")), "days": days}
+    return out
+
+
+def login_reminder(login: dict, today: str) -> None:
+    """Push a reminder (once a day) when the 7-day Schwab login is about to run out."""
+    hrs = login.get("login_expires_in_hours")
+    if hrs is None or hrs > 36 or config.DEMO_MODE:
+        return
+    runs = storage.get("meta", "reminders") or {}
+    if runs.get("login") == today:
+        return
+    push([{"text": f"Schwab login expires in about {max(0, round(hrs))} h. Open Swing Board > Settings > Log in to Schwab.",
+           "level": "high"}])
+    runs["login"] = today
+    storage.put("meta", runs, "reminders")
+
+
+def demo_holdings():
+    from engine import demo_data
+    return demo_data._HOLDINGS
 
 
 def read_control() -> dict | None:
@@ -274,7 +310,7 @@ async def run_bot(now: datetime, result: dict, quotes: dict, errors: list) -> di
     else:
         errors.extend(await bot.step(s, broker, now, account, quotes, result.get("setups") or [], result.get("charts") or {},
                                      result.get("regime") or "neutral", set(result.get("mine") or []),
-                                     swing.active_rules()["rules"]))
+                                     swing.active_rules()["rules"], COLLECTED.get("earnings") or {}))
     if was_on and not s["enabled"] or (not s["enabled"] and s["pending"]):
         await bot.turn_off_cleanup(s, broker, errors)
     bot.save(s)
@@ -357,6 +393,14 @@ async def run(mode: str) -> dict:
                                           for v in storage.list_docs("playbook", limit=20)]},
             "fullRunDate": last.get("date"),
         })
+    if login.get("connected"):
+        login_reminder(login, today)
+    syms = {p["symbol"] for p in ((payload.get("portfolio") or {}).get("positions") or [])} | \
+           {x["symbol"] for x in payload.get("setups") or []} | {p["symbol"] for p in ((payload.get("week") or {}).get("picks") or [])} | \
+           {p["symbol"] for p in ((payload.get("bot") or {}).get("positions") or [])}
+    payload["earnings"] = earnings_for(syms, today)
+    payload["collected"] = collected.summary(COLLECTED) if COLLECTED else None
+    payload["tuner"] = {k: (storage.get("meta", "swing_backtest") or {}).get(k) for k in ("frozen", "wouldChange", "at")}
     payload.update({"builtAt": time.time(), "mode": mode, "errors": errors, "demo": config.DEMO_MODE, "login": login,
                     "schwab": {"appKey": config.APP_KEY, "callbackUrl": config.CALLBACK_URL},
                     "repo": os.getenv("GITHUB_REPOSITORY", ""), "riskPctBase": swing.BASE_RISK_PCT})
@@ -386,6 +430,9 @@ def main():
     if not config.DEMO_MODE and not config.SITE_PASSPHRASE:
         sys.exit("SITE_PASSPHRASE is not set: refusing to publish portfolio data without encryption.")
     load_state()
+    COLLECTED.update(collected.load())
+    if config.DEMO_MODE and not COLLECTED.get("days"):
+        COLLECTED.update(collected.demo(market_data.SCREEN_UNIVERSE + [h[0] for h in demo_holdings()], datetime.now(ET).date()))
     payload = asyncio.run(run(args.mode))
     write_site(payload)
     print(f"built: mode={payload['mode']} errors={len(payload['errors'])}")
