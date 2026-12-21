@@ -317,20 +317,15 @@ def read_control() -> dict | None:
 async def run_bot(now: datetime, result: dict, quotes: dict, errors: list) -> dict:
     s = bot.state()
     accts = result.get("accounts") or []
+    if not config.DEMO_MODE:
+        await orders.subtract_open_buys(accts)  # cash promised to open buy orders can't be spent twice
     was_on = s["enabled"]
     bot.apply_control(s, read_control(), accts, quotes)
     account = next((a for a in accts if a["id"] == s["accountId"]), None)
-    if account and not bot.is_cash(account):  # never trade in a margin account
-        errors.append("auto-trader: its account is a margin account. Pick your brokerage (cash) account on the Auto tab.")
-        account = None
-        if not s["live"]:
-            s["accountId"] = None
-    cash = [a for a in accts if bot.is_cash(a)]
-    print(f"accounts: {len(cash)} cash, {len(accts) - len(cash)} other")
-    if not s["accountId"] and len(cash) == 1 and not (s["live"] and (s["positions"] or s["pending"])):
-        s["accountId"] = cash[0]["id"]  # your one brokerage (cash) account
-        account = cash[0]
-        bot.log(s, f"Trading in {cash[0]['name']}.")
+    if not s["accountId"] and (pick := bot.default_account(accts)):
+        s["accountId"] = pick
+        account = next(a for a in accts if a["id"] == pick)
+        bot.log(s, f"Trading in {account['name']}.")
     live = s["live"] and not config.DEMO_MODE
     broker = bot.SchwabBroker(s["accountId"]) if live and account else bot.PaperBroker(quotes, now.date().isoformat())
     if s["live"] and not account and (s["positions"] or s["pending"] or s["enabled"]):

@@ -25,6 +25,7 @@ async def main() -> int:
     build.load_state()
     rec = orders.load()
     accts = await portfolio.accounts()
+    await orders.subtract_open_buys(accts)  # never spend cash already promised to open buy orders
     result = await orders.execute(cmd, accts, bot.state(), rec, datetime.now(build.ET))
     orders.save(rec)
     print(f"order: {result['status']}")

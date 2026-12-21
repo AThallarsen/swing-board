@@ -188,6 +188,7 @@ function bind() {
   if (s) bindSettings();
   if ($("#botControls")) bindAuto();
   $$("[data-order]").forEach((x) => (x.onclick = () => openOrder(x.dataset.order, x.dataset.sym)));
+  $$("#orderAcct").forEach((x) => (x.onchange = () => { localStorage.setItem(ORDER_ACCT, x.value); route(); }));
 }
 
 // ---------------------------------------------------------------- views
@@ -486,9 +487,13 @@ function bindSettings() {
 
 // ---------------------------------------------------------------- order buttons
 // Buy / Sell / Trim send a sealed order to the "Place order" workflow, which checks it and places it at Schwab.
-// Only your brokerage (cash) account is ever used: margin accounts never get a button.
+// Buys use only real cash (never borrowed money, even in a margin account); sells only shares you own.
 const SENT = "sbOrdersSent";
-const tradeAcct = () => (D.trade?.accounts || [])[0] || null;
+const ORDER_ACCT = "sbOrderAcct";
+const tradeAcct = () => {
+  const list = D.trade?.accounts || [];
+  return list.find((a) => a.id === localStorage.getItem(ORDER_ACCT)) || list[0] || null;
+};
 const setupFor = (sym) => (D.setups || []).find((s) => s.symbol === sym);
 const heldIn = (sym) => tradeAcct()?.held?.[sym] || null;
 const sellLimit = (price) => Math.floor(price * 0.997 * 100) / 100;
@@ -511,7 +516,7 @@ function planButton(h) {
   if (h.action !== "sell" && h.action !== "trim") return "";
   if (!tradeAcct()) return "";
   if (tradeAcct().botSymbols?.includes(h.symbol)) return `<p class="small muted">The auto-trader manages its own ${esc(h.symbol)} shares.</p>`;
-  if (!heldIn(h.symbol)) return `<p class="small muted">Not held in your brokerage account, so no button: the app never trades in margin.</p>`;
+  if (!heldIn(h.symbol)) return `<p class="small muted">Not held in ${esc(tradeAcct().name)}, so no button here.</p>`;
   return `<div class="order-row"><button class="btn small ${h.action === "sell" ? "danger" : ""}" data-order="${h.action}" data-sym="${esc(h.symbol)}">
     ${h.action === "sell" ? "Sell" : "Trim"} ${esc(h.symbol)}…</button></div>`;
 }
@@ -522,7 +527,7 @@ const STATUS = { FILLED: ["Filled", "add"], WORKING: ["Working", "hold"], QUEUED
 
 function ordersCard(onlyIfAny = false) {
   const sent = sentOrders(), recent = (D.trade?.recent || []).slice(0, 8);
-  if (onlyIfAny && tradeAcct() && !sent.length && !recent.some((r) => Date.now() / 1000 - r.at < 86400)) return "";
+  if (onlyIfAny && !sent.length && !recent.some((r) => Date.now() / 1000 - r.at < 86400)) return "";
   const a = tradeAcct();
   const rows = sent.map((o) => `<div class="item"><div class="item-head"><span><span class="sym">${esc(o.symbol)}</span>
       <span class="small muted">${esc(o.kind)} ${o.qty}</span></span>${chip("hold", "Sending to Schwab…")}</div>
@@ -535,10 +540,13 @@ function ordersCard(onlyIfAny = false) {
         <p class="small">${esc(r.message || "")}</p>
         ${(r.notes || []).map((n) => `<p class="small muted">${esc(n)}</p>`).join("")}</div>`;
     }).join("");
+  const list = D.trade?.accounts || [];
   return `<section class="card"><h2>Orders from the app</h2>
-    ${a ? `<p class="small muted">Account: <b>${esc(a.name)}</b> · ${whole(a.cash)} settled cash to spend. Margin is never used.</p>`
-      : `<p class="small warn">No cash account in your Schwab login, so the order buttons are off. The app never trades in a margin account.
-        ${(D.trade?.others || []).length ? `Your login gives the app: <b>${esc(D.trade.others.join(", "))}</b>.` : ""}</p>`}
+    ${list.length > 1 ? `<div class="field"><label for="orderAcct">Account the buttons trade in</label><select id="orderAcct">
+      ${list.map((x) => `<option value="${esc(x.id)}" ${a && x.id === a.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>` : ""}
+    ${a ? `<p class="small muted">${list.length > 1 ? "" : `Account: <b>${esc(a.name)}</b> · `}${whole(a.cash)} cash to spend.
+      Buys use only real cash (minus open buy orders and the auto-trader's money), never borrowed money; sells only shares you own.</p>`
+      : `<p class="small warn">No account found in your Schwab login, so the order buttons are off.</p>`}
     ${rows || `<p class="muted small">None yet. Tap Buy, Sell or Trim on a setup or holding.</p>`}</section>`;
 }
 
@@ -572,7 +580,7 @@ function openOrder(kind, sym) {
     <div class="field"><label for="oQty">Shares${kind === "buy" ? ` (cash covers up to ${o.max})` : ` (you hold ${o.max} in this account)`}</label>
       <input id="oQty" type="number" inputmode="numeric" min="1" max="${o.max}" step="1" value="${o.qty}" style="max-width:120px"></div>
     <div class="facts" id="oFacts"></div>
-    <p class="small muted">Account: <b>${esc(a.name)}</b>. Schwab checks the order before it's placed. It goes out only 9:30 am–4 pm Eastern.</p>
+    <p class="small muted">Account: <b>${esc(a.name)}</b>. ${kind === "buy" ? "Paid with real cash only, never borrowed. " : ""}Schwab checks the order before it's placed. It goes out only 9:30 am–4 pm Eastern.</p>
     <p class="small warn" id="oMsg"></p>
     <div class="stack"><button class="btn" id="oCancel">Cancel</button><button class="btn primary" id="oGo">Place order</button></div></div>`;
   document.body.appendChild(sheet);
@@ -586,7 +594,7 @@ function openOrder(kind, sym) {
          ${kind === "trim" ? fact("Keeps", `${o.max - q} sh`) : ""}`;
     const bad = !(q >= 1 && q <= o.max);
     go.disabled = bad;
-    msg.textContent = bad ? (o.max < 1 ? (kind === "buy" ? `Not enough settled cash for 1 share (${whole(a.cash)}).` : "No shares to sell.")
+    msg.textContent = bad ? (o.max < 1 ? (kind === "buy" ? `Not enough cash for 1 share (${whole(a.cash)}). The app never borrows.` : "No shares to sell.")
       : `Use 1 to ${o.max} shares.`) : (!ghToken() ? "Add your GitHub token in Settings first." : "");
     if (!ghToken()) go.disabled = true;
   };
@@ -668,7 +676,7 @@ function auto() {
   if (!b) return `<section class="card"><h2>Auto-trader</h2><p class="muted">It appears after the next run.</p></section>`;
   const w = botWant();
   const inTrades = b.positions.reduce((a, p) => a + (p.value || 0), 0);
-  const accts = (b.accounts || []).filter((a) => a.type === "CASH");  // never a margin account
+  const accts = b.accounts || [];
   const acctName = (accts.find((a) => a.id === (w.accountId || b.accountId)) || {}).name;
   return `
   <section class="card">
@@ -692,15 +700,13 @@ function auto() {
 
   <section class="card" id="botControls"><h2>Controls</h2>
     ${!ghToken() ? `<p class="warn small">Add your GitHub token in Settings first: the buttons send your settings through it.</p>` : ""}
-    ${!accts.length ? `<p class="warn small">No cash account in your Schwab login, so the bot won't buy. It never trades in a margin account.
-      ${(D.trade?.others || []).length ? `Your login gives the app: <b>${esc(D.trade.others.join(", "))}</b>.` : ""}</p>` : ""}
-    ${accts.length ? `<div class="field"><label for="botAcct">Account it trades in (brokerage only, never margin)</label>
+    ${accts.length ? `<div class="field"><label for="botAcct">Account it trades in</label>
       <select id="botAcct" ${b.positions.length || b.pending.length ? "disabled" : ""}>
         <option value="">Choose…</option>
         ${accts.map((a) => `<option value="${esc(a.id)}" ${a.id === w.accountId ? "selected" : ""}>${esc(a.name)} · ${whole(a.cashForTrading)} cash</option>`).join("")}
       </select>
       <p class="small muted">Only the account picked here is ever used. It can be changed only while the bot has no open trades or buy orders.
-        Margin accounts aren't offered.</p></div>` : ""}
+        It spends only the account's real cash, never borrowed money, even in a margin account.</p></div>` : ""}
     <div class="stack"><button class="btn primary" id="botToggle" ${!w.amount ? "disabled" : ""}>${w.enabled ? "Turn off" : "Turn on"}</button></div>
     <p class="small muted">Off = no new buys (unfilled buy orders are cancelled). Open trades keep their stop-loss and target at Schwab.</p>
     <form id="botReset" class="field" style="margin-top:14px">
@@ -749,7 +755,7 @@ function auto() {
         Up to ${b.rules.maxTrades} trades at once (fewer when the market grade is low). No fractional shares.</li>
       <li>Every buy carries its own stop-loss and target, held at Schwab (good-till-cancelled). Trades stay protected even if a run is late.</li>
       <li>The stop trails up as the price rises. A trade that runs out of time is sold.</li>
-      <li>It never uses margin, never touches stocks you own yourself, and waits for sale money to settle (next business day) before reusing it.</li>
+      <li>It never borrows (only the account's real cash, even in a margin account), never touches stocks you own yourself, and waits for sale money to settle (next business day) before reusing it.</li>
       <li>It skips stocks that report earnings during the trade's time limit, and sells before a confirmed report (a stop can't protect against an earnings gap).</li>
       <li>At most one trade per sector. If its money falls ${b.rules.killDrawdownPct ?? 10}% from its best since the last reset, it stops buying until you turn it back on.</li>
       <li>Real orders are checked with Schwab's order preview first; a buy that fails the check is never sent.</li>

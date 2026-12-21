@@ -71,13 +71,26 @@ def test_buy_places_a_bracket_in_the_cash_account():
     assert rec["done"] == [res["id"]]
 
 
-def test_margin_account_is_never_used():
+def test_margin_account_spends_only_real_cash():
+    poor = {**MARGIN, "trading": {**MARGIN["trading"], "cashForTrading": 0.0}}   # negative cash = borrowed: nothing to spend
+    res, br, _ = run(buy(accountId="h-margin"), accts=(poor,))
+    assert res["status"] == "rejected" and "never borrows" in res["message"] and not br.placed
     res, br, _ = run(buy(accountId="h-margin"))
-    assert res["status"] == "rejected" and "margin" in res["message"] and not br.placed
+    assert res["status"] == "placed"
+
+
+def test_open_buy_orders_reduce_cash_to_spend():
+    raw = [{"orderStrategyType": "TRIGGER", "status": "WORKING", "quantity": 10, "filledQuantity": 0, "price": "30.00",
+            "orderLegCollection": [{"instruction": "BUY"}], "childOrderStrategies": [
+                {"orderStrategyType": "OCO", "childOrderStrategies": [
+                    {"orderStrategyType": "SINGLE", "status": "AWAITING_PARENT_ORDER", "quantity": 10, "price": "40.00",
+                     "orderLegCollection": [{"instruction": "SELL"}]}]}]},
+           {"orderStrategyType": "SINGLE", "status": "FILLED", "quantity": 5, "price": "10.00", "orderLegCollection": [{"instruction": "BUY"}]}]
+    assert orders.open_buy_value(raw) == 300.0
 
 
 def test_buy_limits():
-    assert "settled cash" in run(buy(qty=30))[0]["message"]                  # 30 x 50.5 > 1000
+    assert "Not enough cash" in run(buy(qty=30))[0]["message"]                  # 30 x 50.5 > 1000
     assert "3%" in run(buy(limit=52.0, stop=48.0, target=60.0))[0]["message"]  # stale: > 3% above 50
     assert "stop" in run(buy(stop=51.0))[0]["message"]
 
@@ -111,17 +124,14 @@ def test_cannot_sell_more_than_held_or_the_bots_shares():
     assert res["status"] == "rejected" and not br.placed
 
 
-def test_phone_view_only_lists_cash_accounts_and_leaves_the_bots_cash_alone():
+def test_phone_view_lists_cash_accounts_first_and_leaves_the_bots_cash_alone():
     s = {"live": True, "accountId": "h-cash", "positions": {"ABC": {"qty": 5}}, "pending": {}, "cash": 300.0, "unsettled": []}
-    v = orders.phone_view([CASH, MARGIN], s, {"recent": []})
-    assert [a["id"] for a in v["accounts"]] == ["h-cash"]
+    v = orders.phone_view([MARGIN, CASH], s, {"recent": []})
+    assert [a["id"] for a in v["accounts"]] == ["h-cash", "h-margin"]        # cash account first
     assert v["accounts"][0]["held"]["ABC"]["qty"] == 15 and v["accounts"][0]["cash"] == 700.0
 
 
-def test_bot_refuses_a_margin_account():
-    s = bot.state() if False else {"enabled": False, "live": False, "accountId": None, "start": None, "positions": {},
-                                   "pending": {}, "control": {"ts": 0}, "log": [], "paused": None, "cash": 0, "unsettled": []}
-    bot.apply_control(s, {"ts": time.time(), "accountId": "h-margin"}, [CASH, MARGIN], {})
-    assert s["accountId"] is None and "margin" in s["log"][0]["text"]
-    bot.apply_control(s, {"ts": time.time() + 1, "accountId": "h-cash"}, [CASH, MARGIN], {})
-    assert s["accountId"] == "h-cash"
+def test_bot_default_account():
+    assert bot.default_account([CASH, MARGIN]) == "h-cash"      # the one cash account
+    assert bot.default_account([MARGIN]) == "h-margin"          # your only account (cash-only spending)
+    assert bot.default_account([MARGIN, {**MARGIN, "id": "m2"}]) is None   # two margin accounts: you pick

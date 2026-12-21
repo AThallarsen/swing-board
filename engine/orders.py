@@ -2,10 +2,10 @@
 
 The phone seals the order with your passphrase and hands it to the trade workflow, which runs `execute` here.
 Hard rules, whatever the phone sends:
-  - only a CASH (brokerage) account, never margin;
+  - never borrow: buys only with real cash (minus buy orders already open), never margin buying power;
   - only during regular market hours on a trading day;
-  - buys only with settled cash the auto-trader isn't using, as a limit order with the stop + target attached;
-  - sells only shares you hold in that account (never the auto-trader's), as a limit just under the price;
+  - buys only with cash the auto-trader isn't using, as a limit order with the stop + target attached;
+  - sells only shares you hold in that account (never the auto-trader's, never short), as a limit just under the price;
   - every order goes through Schwab's preview check first; each order is used once and expires after 10 minutes.
 """
 from __future__ import annotations
@@ -55,20 +55,52 @@ def cash_accounts(accts: list[dict]) -> list[dict]:
     return [a for a in accts if (a.get("type") or (a.get("trading") or {}).get("type")) == "CASH"]
 
 
+def open_buy_value(raw: list[dict]) -> float:
+    """Cash tied up in buy orders that are open but not filled yet (so two orders can't add up to more than you have)."""
+    total = 0.0
+
+    def walk(o):
+        nonlocal total
+        legs = o.get("orderLegCollection") or []
+        if o.get("orderStrategyType", "SINGLE") in ("SINGLE", "TRIGGER") and o.get("status") in bot.WORKING and legs \
+                and legs[0].get("instruction") == "BUY":
+            left = (o.get("remainingQuantity") if o.get("remainingQuantity") is not None
+                    else (o.get("quantity") or 0) - (o.get("filledQuantity") or 0))
+            total += max(0, left or 0) * float(o.get("price") or o.get("stopPrice") or 0)
+        for c in o.get("childOrderStrategies") or []:
+            walk(c)
+
+    for x in raw or []:
+        walk(x)
+    return round(total, 2)
+
+
+async def subtract_open_buys(accts: list[dict]) -> None:
+    """Take cash promised to open buy orders out of each account's cash-to-spend. If Schwab can't say, spend nothing."""
+    for a in accts:
+        t = a.setdefault("trading", {})
+        try:
+            t["openBuys"] = open_buy_value(await schwab_client.get_account_orders(a["id"], days=30))
+            t["cashForTrading"] = max(0.0, round((t.get("cashForTrading") or 0) - t["openBuys"], 2))
+        except Exception:
+            t["cashForTrading"] = 0.0
+            t["openBuysUnknown"] = True
+
+
 def bot_share(s: dict, account_id: str) -> tuple[dict, float]:
     """Shares and cash the auto-trader owns inside this account (only when it trades real money there)."""
     if not s.get("live") or s.get("accountId") != account_id:
         return {}, 0.0
     held = {sym: p.get("qty") or 0 for sym, p in (s.get("positions") or {}).items()}
-    for sym, p in (s.get("pending") or {}).items():
-        held.setdefault(sym, 0)
-    return held, (s.get("cash") or 0) + bot.reserved(s)
+    for p in (s.get("pending") or {}).values():
+        held.setdefault(p.get("symbol"), 0)
+    return held, (s.get("cash") or 0)  # its open buy orders are already out of the account's cash-to-spend
 
 
 def phone_view(accts: list[dict], s: dict, rec: dict) -> dict:
-    """The accounts the buttons may use (cash only), what you can sell in each, and your recent orders."""
+    """The accounts the buttons may use, what you can sell in each, and your recent orders. Cash accounts first."""
     out = []
-    for a in cash_accounts(accts):
+    for a in sorted(accts, key=lambda a: a not in cash_accounts(accts)):
         bot_held, bot_cash = bot_share(s, a["id"])
         held = {}
         for p in a.get("positions") or []:
@@ -80,9 +112,8 @@ def phone_view(accts: list[dict], s: dict, rec: dict) -> dict:
                 held[sym] = {"qty": int(left), "avgPrice": p.get("avgPrice")}
         spendable = max(0.0, ((a.get("trading") or {}).get("cashForTrading") or 0) - bot_cash)
         out.append({"id": a["id"], "name": a["name"], "cash": round(spendable, 2), "held": held,
-                    "botSymbols": sorted(bot_held)})
-    others = [a["name"] for a in accts if a not in cash_accounts(accts)]
-    return {"accounts": out, "others": others, "recent": rec.get("recent", [])[:20]}
+                    "botSymbols": sorted(bot_held), "margin": a not in cash_accounts(accts)})
+    return {"accounts": out, "recent": rec.get("recent", [])[:20]}
 
 
 # --------------------------------------------------------------------------- checks
@@ -103,8 +134,8 @@ def check(cmd: dict, account: dict | None, quote_price: float | None, view: dict
         return "The order expired before it reached Schwab (older than 10 minutes). Try again."
     if not account:
         return "That account wasn't found in your Schwab login."
-    if (account.get("type") or (account.get("trading") or {}).get("type")) != "CASH":
-        return "Only your brokerage (cash) account can be used. The app never trades in a margin account."
+    if cmd["kind"] == "buy" and (account.get("trading") or {}).get("inCall"):
+        return "The account has a margin call: no buys."
     if (account.get("trading") or {}).get("closingOnly"):
         return "Schwab has this account restricted to closing trades."
     sym = cmd.get("symbol") or ""
@@ -128,7 +159,8 @@ def check(cmd: dict, account: dict | None, quote_price: float | None, view: dict
         if stop >= quote_price:
             return f"{sym} is already at or below the stop: the setup is off."
         if qty * limit > view.get("cash", 0) + 0.005:
-            return f"Not enough settled cash: {qty} shares at ${limit:.2f} need ${qty * limit:,.2f}, you have ${view.get('cash', 0):,.2f}."
+            return (f"Not enough cash: {qty} shares at ${limit:.2f} need ${qty * limit:,.2f}, you have ${view.get('cash', 0):,.2f} "
+                    "(open buy orders and the auto-trader's money don't count). The app never borrows.")
     else:
         held = (view.get("held") or {}).get(sym, {}).get("qty", 0)
         if held <= 0:
