@@ -188,3 +188,10 @@ def test_my_plan_leaves_out_the_bots_shares():
     assert mine[0]["quantity"] == 8 and mine[0]["marketValue"] == 400 and mine[1]["symbol"] == "AAA"
     s["positions"]["AAA"] = {"qty": 1, "entry": 100}
     assert [p["symbol"] for p in bot.my_positions([{"symbol": "AAA", "quantity": 1, "marketValue": 100}], s)] == []
+
+
+def test_account_names_use_schwab_nicknames():
+    from engine.schwab_client import account_name
+    assert account_name("CASH", "12345678", "Individual Brokerage") == "Individual Brokerage ••••5678 (cash)"
+    assert account_name("MARGIN", "87654321", "Trading") == "Trading ••••4321 (margin)"
+    assert account_name("MARGIN", "87654321") == "Margin ••••4321"

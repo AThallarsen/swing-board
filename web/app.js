@@ -496,7 +496,8 @@ function auto() {
       <div class="kpi"><div class="label">In buy orders</div><div class="value">${money(b.reserved)}</div></div>
     </div>
     <p class="small muted">${b.stats.trades ? `${b.stats.trades} closed trades · ${b.stats.winRate}% wins · average ${num(b.stats.avgR)}R` : "No closed trades yet."}
-      ${acctName ? ` · Trades in ${esc(acctName)}` : ""}</p>`
+      </p>
+    ${acctName ? `<p class="small">Trades in <b>${esc(acctName)}</b></p>` : ""}`
     : `<p>Pick an amount below and press <b>Set amount</b>, then turn it on. It starts in <b>practice</b>: pretend orders against real prices, so you can watch it first.</p>`}
     ${b.paused ? `<p class="warn">${esc(b.paused)}</p>` : ""}
     ${w.waiting ? `<p class="warn small">Sent. It applies in 1–3 minutes: tap ↻ at the top to check.</p>` : ""}
@@ -508,7 +509,9 @@ function auto() {
       <select id="botAcct" ${b.positions.length || b.pending.length ? "disabled" : ""}>
         <option value="">Choose…</option>
         ${accts.map((a) => `<option value="${esc(a.id)}" ${a.id === w.accountId ? "selected" : ""}>${esc(a.name)} · ${whole(a.cashForTrading)} cash</option>`).join("")}
-      </select></div>` : ""}
+      </select>
+      <p class="small muted">Only the account picked here is ever used. It can be changed only while the bot has no open trades or buy orders.
+        In a margin account it would still spend only real cash, never borrowed money.</p></div>` : ""}
     <div class="stack"><button class="btn primary" id="botToggle" ${!w.amount ? "disabled" : ""}>${w.enabled ? "Turn off" : "Turn on"}</button></div>
     <p class="small muted">Off = no new buys (unfilled buy orders are cancelled). Open trades keep their stop-loss and target at Schwab.</p>
     <form id="botReset" class="field" style="margin-top:14px">

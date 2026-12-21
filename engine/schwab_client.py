@@ -142,6 +142,7 @@ async def get_accounts() -> list[dict]:
     numbers = await _get(f"{config.TRADER_BASE}/accounts/accountNumbers")
     raw = await _get(f"{config.TRADER_BASE}/accounts", {"fields": "positions"})
     hash_by_number = {n["accountNumber"]: n["hashValue"] for n in numbers or []}
+    nicknames = await get_nicknames()
     syms = sorted({(p.get("instrument") or {}).get("symbol") for a in raw or []
                    for p in a.get("securitiesAccount", a).get("positions", [])
                    if (p.get("instrument") or {}).get("assetType") in DAY_CHANGE_TYPES} - {None})
@@ -149,7 +150,18 @@ async def get_accounts() -> list[dict]:
         quotes = await get_quotes(syms) if syms else {}
     except Exception:  # fall back to Schwab's own per-position figure
         quotes = {}
-    return [normalize_account(a, hash_by_number, quotes) for a in raw or []]
+    return [normalize_account(a, hash_by_number, quotes, nicknames) for a in raw or []]
+
+
+async def get_nicknames() -> dict:
+    """Account number -> the nickname set in Schwab (e.g. "Individual Brokerage"). Empty if unavailable."""
+    try:
+        pref = await _get(f"{config.TRADER_BASE}/userPreference")
+    except Exception:
+        return {}
+    prefs = pref if isinstance(pref, list) else [pref or {}]
+    return {a.get("accountNumber"): (a.get("nickName") or "").strip()
+            for p in prefs for a in (p or {}).get("accounts", []) if a.get("accountNumber")}
 
 
 # Day change = shares held since yesterday x (price now - yesterday's close), the way Schwab's app shows it.
@@ -335,7 +347,15 @@ def mask(number: str | None) -> str:
     return f"••••{number[-4:]}" if number else "••••"
 
 
-def normalize_account(raw: dict, hash_by_number: dict, quotes: dict | None = None) -> dict:
+def account_name(typ: str | None, number: str | None, nickname: str = "") -> str:
+    """"Individual Brokerage ...1234 (cash)", or "Margin ...1234" when Schwab has no nickname."""
+    kind = {"CASH": "cash", "MARGIN": "margin"}.get(typ or "", (typ or "account").lower())
+    if nickname:
+        return f"{nickname} {mask(number)} ({kind})"
+    return f"{(typ or 'Account').title()} {mask(number)}"
+
+
+def normalize_account(raw: dict, hash_by_number: dict, quotes: dict | None = None, nicknames: dict | None = None) -> dict:
     acct = raw.get("securitiesAccount", raw)
     number = acct.get("accountNumber")
     bal = acct.get("currentBalances", {})
@@ -346,7 +366,7 @@ def normalize_account(raw: dict, hash_by_number: dict, quotes: dict | None = Non
     unrealized = sum(p["unrealizedPL"] or 0 for p in positions)
     return {
         "id": hash_by_number.get(number, number),
-        "name": f"{acct.get('type', 'Account').title()} {mask(number)}",
+        "name": account_name(acct.get("type"), number, (nicknames or {}).get(number, "")),
         "type": acct.get("type"),
         "totals": {
             "value": total,
