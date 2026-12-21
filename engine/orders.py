@@ -81,7 +81,8 @@ def phone_view(accts: list[dict], s: dict, rec: dict) -> dict:
         spendable = max(0.0, ((a.get("trading") or {}).get("cashForTrading") or 0) - bot_cash)
         out.append({"id": a["id"], "name": a["name"], "cash": round(spendable, 2), "held": held,
                     "botSymbols": sorted(bot_held)})
-    return {"accounts": out, "recent": rec.get("recent", [])[:20]}
+    others = [a["name"] for a in accts if a not in cash_accounts(accts)]
+    return {"accounts": out, "others": others, "recent": rec.get("recent", [])[:20]}
 
 
 # --------------------------------------------------------------------------- checks

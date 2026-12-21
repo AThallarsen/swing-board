@@ -522,7 +522,7 @@ const STATUS = { FILLED: ["Filled", "add"], WORKING: ["Working", "hold"], QUEUED
 
 function ordersCard(onlyIfAny = false) {
   const sent = sentOrders(), recent = (D.trade?.recent || []).slice(0, 8);
-  if (onlyIfAny && !sent.length && !recent.some((r) => Date.now() / 1000 - r.at < 86400)) return "";
+  if (onlyIfAny && tradeAcct() && !sent.length && !recent.some((r) => Date.now() / 1000 - r.at < 86400)) return "";
   const a = tradeAcct();
   const rows = sent.map((o) => `<div class="item"><div class="item-head"><span><span class="sym">${esc(o.symbol)}</span>
       <span class="small muted">${esc(o.kind)} ${o.qty}</span></span>${chip("hold", "Sending to Schwab…")}</div>
@@ -537,7 +537,8 @@ function ordersCard(onlyIfAny = false) {
     }).join("");
   return `<section class="card"><h2>Orders from the app</h2>
     ${a ? `<p class="small muted">Account: <b>${esc(a.name)}</b> · ${whole(a.cash)} settled cash to spend. Margin is never used.</p>`
-      : `<p class="small warn">No brokerage (cash) account found, so the order buttons are off. The app never trades in margin.</p>`}
+      : `<p class="small warn">No cash account in your Schwab login, so the order buttons are off. The app never trades in a margin account.
+        ${(D.trade?.others || []).length ? `Your login gives the app: <b>${esc(D.trade.others.join(", "))}</b>.` : ""}</p>`}
     ${rows || `<p class="muted small">None yet. Tap Buy, Sell or Trim on a setup or holding.</p>`}</section>`;
 }
 
@@ -691,7 +692,8 @@ function auto() {
 
   <section class="card" id="botControls"><h2>Controls</h2>
     ${!ghToken() ? `<p class="warn small">Add your GitHub token in Settings first: the buttons send your settings through it.</p>` : ""}
-    ${!accts.length ? `<p class="warn small">No brokerage (cash) account found in your Schwab login. The bot never trades in a margin account.</p>` : ""}
+    ${!accts.length ? `<p class="warn small">No cash account in your Schwab login, so the bot won't buy. It never trades in a margin account.
+      ${(D.trade?.others || []).length ? `Your login gives the app: <b>${esc(D.trade.others.join(", "))}</b>.` : ""}</p>` : ""}
     ${accts.length ? `<div class="field"><label for="botAcct">Account it trades in (brokerage only, never margin)</label>
       <select id="botAcct" ${b.positions.length || b.pending.length ? "disabled" : ""}>
         <option value="">Choose…</option>
