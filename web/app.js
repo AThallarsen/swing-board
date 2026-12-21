@@ -57,6 +57,7 @@ async function decrypt(env, pass) {
   return JSON.parse(new TextDecoder().decode(pt));
 }
 
+let loadedOnce = false;
 async function load() {
   const pass = localStorage.getItem("sbPass");
   if (!pass) return lockScreen();
@@ -77,6 +78,9 @@ async function load() {
   $("#updated").textContent = D.builtAt ? `Updated ${ago(D.builtAt)}` : "";
   banners();
   route();
+  const asked = +localStorage.getItem(REFRESH_AT) || 0;  // a refresh asked for before the app was reopened: keep waiting
+  const firstLoad = !loadedOnce; loadedOnce = true;
+  if (firstLoad && !D.demo && Date.now() - asked < 5 * 60_000 && (D.builtAt || 0) * 1000 < asked) waitForNewData(D.builtAt || 0);
 }
 
 function lockScreen(msg = "") {
@@ -116,7 +120,51 @@ function buildNav() {
     + `<button data-tab="more"><span aria-hidden="true">☰</span>More</button>`;
   $("#sidebar").innerHTML = SECTIONS.map((s) => `<button data-tab="${s.key}"><span aria-hidden="true">${s.icon}</span>${s.label}</button>`).join("");
   $$("[data-tab]").forEach((b) => (b.onclick = () => (location.hash = b.dataset.tab)));
-  $("#reload").onclick = () => { $("#view").innerHTML = `<div class="empty">Loading…</div>`; load(); };
+  $("#reload").onclick = refresh;
+}
+
+// ↻: with a GitHub token, start a price refresh at Schwab and show it when it lands (about 1–2 min).
+// Without one, it only re-reads the latest published data. Scheduled refreshes run either way.
+const REFRESH_AT = "sbRefreshAt";
+let waitTimer = null;
+
+async function refresh() {
+  const btn = $("#reload");
+  if (!ghToken() || !D || D.demo) { $("#view").innerHTML = `<div class="empty">Loading…</div>`; return load(); }
+  const since = D.builtAt || 0;
+  const last = +localStorage.getItem(REFRESH_AT) || 0;
+  if (Date.now() - last > 90_000) {  // one request per 1.5 min: repeat taps just keep waiting for it
+    btn.disabled = true;
+    try {
+      await ghDispatch("build.yml", { mode: "quick" });
+      localStorage.setItem(REFRESH_AT, String(Date.now()));
+    } catch (e) {
+      btn.disabled = false;
+      $("#updated").textContent = `Couldn't start a refresh: ${e.message}`;
+      return;
+    }
+  }
+  waitForNewData(since);
+}
+
+function waitForNewData(since) {
+  clearTimeout(waitTimer);
+  const btn = $("#reload"), started = Date.now();
+  btn.disabled = true;
+  $("#updated").textContent = "Getting fresh prices… (about 2 min)";
+  const tick = async () => {
+    try {
+      const meta = await (await fetch(`meta.json?t=${Date.now()}`, { cache: "no-store" })).json();
+      if ((meta.builtAt || 0) > since) { btn.disabled = false; return load(); }
+    } catch { /* not published yet: keep waiting */ }
+    if (Date.now() - started > 6 * 60_000) {
+      btn.disabled = false;
+      $("#updated").textContent = `Updated ${ago(D.builtAt)} · refresh still running, tap ↻ again soon`;
+      return;
+    }
+    waitTimer = setTimeout(tick, 10_000);
+  };
+  waitTimer = setTimeout(tick, 20_000);
 }
 
 function route() {
@@ -392,8 +440,9 @@ function settings() {
     </form>
     <p class="small muted">Stored only on this device. It can start this repo's workflows and nothing else.</p></section>
   <section class="card"><h2>Run now</h2>
-    <div class="stack"><button class="btn" data-run="quick">↻ Prices &amp; plan (~2 min)</button><button class="btn" data-run="full">◆ Full analysis (~8 min)</button></div>
-    <p class="small muted">Normally it runs by itself: the full analysis each weekday morning and price checks every 30 minutes until the close.</p></section>
+    <div class="stack"><button class="btn" data-run="full">◆ Full analysis (~8 min)</button></div>
+    <p class="small muted">Normally it runs by itself: the full analysis each weekday morning and price checks every 30 minutes until the close.
+      For fresh prices any time, tap ↻ at the top: it pulls them from Schwab and shows them in about 2 minutes.</p></section>
   <section class="card"><h2>Data collection</h2>${collectedCard()}</section>
   <section class="card"><h2>This device</h2><button id="forget" class="btn">Lock (forget the passphrase)</button></section>`;
 }

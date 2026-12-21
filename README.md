@@ -77,7 +77,7 @@ The **Auto** tab lets the app trade a set amount of money in Schwab by itself.
 | When | What runs |
 |---|---|
 | First run after 9:00 | **Full**: account, market, universe scan, setups, holding plans. About 5 minutes. |
-| Every 30 minutes, about 9:00–5:00 | **Quick**: fresh prices, stops and alerts. |
+| Every 30 minutes, about 9:00–5:00 | **Quick**: fresh prices, stops and alerts. A heartbeat job starts these, since GitHub often skips its own schedule. Tap ↻ in the app for one any time (about 2 minutes). |
 | Friday after 4:15 | **Grade**: weekly list, setups and predictions. |
 | After the close | **Collect**: option snapshots, earnings dates, index levels. |
 | Saturday | **Tune**: backtest report (changes paused). |
