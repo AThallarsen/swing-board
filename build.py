@@ -326,6 +326,7 @@ async def run_bot(now: datetime, result: dict, quotes: dict, errors: list) -> di
         if not s["live"]:
             s["accountId"] = None
     cash = [a for a in accts if bot.is_cash(a)]
+    print(f"accounts: {len(cash)} cash, {len(accts) - len(cash)} other")
     if not s["accountId"] and len(cash) == 1 and not (s["live"] and (s["positions"] or s["pending"])):
         s["accountId"] = cash[0]["id"]  # your one brokerage (cash) account
         account = cash[0]
