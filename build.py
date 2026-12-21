@@ -426,10 +426,31 @@ async def run(mode: str) -> dict:
     return payload
 
 
+def stamp_versions(site: Path) -> None:
+    """Add ?v=<hash of the code> to script, style and import links, so phones load new code at once
+    instead of a cached copy (GitHub Pages lets browsers keep files for 10 minutes)."""
+    import hashlib
+    h = hashlib.sha256()
+    for f in sorted(site.rglob("*")):
+        if f.is_file():
+            h.update(f.name.encode()); h.update(f.read_bytes())
+    v = h.hexdigest()[:10]
+    swaps = {'src="app.js"': f'src="app.js?v={v}"', 'href="styles.css"': f'href="styles.css?v={v}"',
+             'href="swing.css"': f'href="swing.css?v={v}"', 'from "./github.js"': f'from "./github.js?v={v}"'}
+    for name in ("index.html", "login.html", "app.js"):
+        f = site / name
+        if f.exists():
+            text = f.read_text()
+            for a, b in swaps.items():
+                text = text.replace(a, b)
+            f.write_text(text)
+
+
 def write_site(payload: dict) -> None:
     if SITE.exists():
         shutil.rmtree(SITE)
     shutil.copytree(ROOT / "web", SITE)
+    stamp_versions(SITE)
     passphrase = config.SITE_PASSPHRASE or ("demo" if config.DEMO_MODE else "")
     if not passphrase:
         sys.exit("SITE_PASSPHRASE is not set: refusing to publish unencrypted data.")
