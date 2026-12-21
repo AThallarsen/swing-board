@@ -72,6 +72,16 @@ The **Auto** tab lets the app trade a set amount of money in Schwab by itself.
 **Before using real money**
 - Your Schwab developer app must include the **Accounts and Trading Production** API product. Placing orders needs it.
 
+## Order buttons
+
+Setups, the weekly list, "Do this" and your holdings' plan have **Buy**, **Sell** and **Trim** buttons. Each opens a confirm screen with the shares (editable), prices, cost and risk. **Place order** sends it to the **Place order** workflow, which checks it and places it at Schwab. The result shows under **Orders from the app** within about 2 minutes.
+
+- **Brokerage (cash) account only.** Margin accounts never get a button, and the auto-trader can't use one either.
+- **Buy:** a limit order at the top of the buy range, today only. When it fills, Schwab holds the stop and target (good till cancelled). It spends only settled cash the auto-trader isn't using, and is refused if the price is more than 3% above the live price.
+- **Sell / Trim:** a limit order about 0.3% under the live price, today only. Open stop or target orders for that stock are cancelled first. After a trim, the shares you keep get a stop at your cost or the current stop, whichever is higher.
+- Orders go out only 9:30 am–4 pm Eastern on trading days. Schwab checks each one first, each order works once, and it expires after 10 minutes.
+- The order travels sealed with your passphrase. The public log says only "placed" or "rejected".
+
 ## Schedule (weekdays, US Eastern)
 
 | When | What runs |

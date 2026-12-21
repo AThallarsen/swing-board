@@ -81,6 +81,7 @@ async function load() {
   const asked = +localStorage.getItem(REFRESH_AT) || 0;  // a refresh asked for before the app was reopened: keep waiting
   const firstLoad = !loadedOnce; loadedOnce = true;
   if (firstLoad && !D.demo && Date.now() - asked < 5 * 60_000 && (D.builtAt || 0) * 1000 < asked) waitForNewData(D.builtAt || 0);
+  else if (sentOrders().length && !waitTimer) waitForNewData(D.builtAt || 0);  // an order's result isn't in yet
 }
 
 function lockScreen(msg = "") {
@@ -151,13 +152,14 @@ function waitForNewData(since) {
   clearTimeout(waitTimer);
   const btn = $("#reload"), started = Date.now();
   btn.disabled = true;
-  $("#updated").textContent = "Getting fresh prices… (about 2 min)";
+  $("#updated").textContent = "Getting prices… ~2 min";
   const tick = async () => {
     try {
       const meta = await (await fetch(`meta.json?t=${Date.now()}`, { cache: "no-store" })).json();
-      if ((meta.builtAt || 0) > since) { btn.disabled = false; return load(); }
+      if ((meta.builtAt || 0) > since) { waitTimer = null; btn.disabled = false; return load(); }
     } catch { /* not published yet: keep waiting */ }
     if (Date.now() - started > 6 * 60_000) {
+      waitTimer = null;
       btn.disabled = false;
       $("#updated").textContent = `Updated ${ago(D.builtAt)} · refresh still running, tap ↻ again soon`;
       return;
@@ -185,6 +187,7 @@ function bind() {
   const s = $("#settingsForm");
   if (s) bindSettings();
   if ($("#botControls")) bindAuto();
+  $$("[data-order]").forEach((x) => (x.onclick = () => openOrder(x.dataset.order, x.dataset.sym)));
 }
 
 // ---------------------------------------------------------------- views
@@ -211,11 +214,13 @@ function home() {
     </div>
   </section>
   ${botCard()}
+  ${ordersCard(true)}
   <section class="card"><h2>Do this</h2>
     ${act.length || entries.length ? "" : `<p class="muted">Nothing to change right now. Every holding has a stop; the rules will flag it if one is hit.</p>`}
     ${act.map((h) => `<div class="item"><div class="item-head"><span class="sym">${esc(h.symbol)}</span>${chip(h.action, ACTION[h.action])}</div>
-      <p class="why">${esc(h.why.join(" "))}</p></div>`).join("")}
-    ${entries.map((a) => `<div class="item"><div class="item-head"><span>${esc(a.text)}</span>${chip("buy", "Buy range")}</div></div>`).join("")}
+      <p class="why">${esc(h.why.join(" "))}</p>${planButton(h)}</div>`).join("")}
+    ${entries.map((a) => `<div class="item"><div class="item-head"><span>${esc(a.text)}</span>${chip("buy", "Buy range")}</div>
+      ${buyButton(a.key.split(":")[1])}</div>`).join("")}
     ${act.length ? `<button class="btn small" data-go="portfolio">Every holding →</button>` : ""}
   </section>
   <section class="card"><h2>Market</h2>
@@ -250,7 +255,7 @@ function setupList(list, compact = false) {
     ${s.sizeNote ? `<p class="small muted">${esc(s.sizeNote)}</p>` : ""}
     ${!compact && s.cost > cash ? `<p class="small warn">${s.cashShares ? `Your ${whole(cash)} cash covers ${s.cashShares} share${s.cashShares > 1 ? "s" : ""}.` : `You don't have the cash for this yet.`}
       The full size needs ${whole(s.cost - cash)} more: sell or trim something first, or buy fewer shares.</p>` : ""}
-    ${s.held ? `<p class="small muted">You already own it.</p>` : ""}
+    ${s.held ? `<p class="small muted">You already own it.</p>` : buyButton(s.symbol)}
   </div>`).join("");
 }
 
@@ -262,6 +267,7 @@ function trades() {
       <b>${whole(b.riskDollars)}</b> (${plain(b.riskPct, 2)} of the account; less when the market is weak), and no position is more than 25% of the account.</p>
     <p class="small muted">Market: ${regimeLine()} · up to ${b.maxOpenTrades ?? "—"} open swing trades.
       Short = 2–5 days, medium = 1–3 weeks. If a setup doesn't reach its buy range within 3 days, skip it.</p></section>
+  ${ordersCard()}
   <section class="card">${setupList(list)}</section>`;
 }
 
@@ -279,6 +285,7 @@ function weekRows(picks, compact = false) {
     </div>
     ${p.inEntryZone ? `<p class="small up">In its buy range now.</p>` : ""}
     ${p.belowStop ? `<p class="small down">Below its stop: the idea is off.</p>` : ""}
+    ${compact ? "" : buyButton(p.symbol)}
   </div>`).join("");
 }
 
@@ -298,7 +305,7 @@ function portfolio() {
   const plan = D.plan || [];
   const r = D.risk || {};
   const m = r.metrics || {};
-  return `<section class="card"><h2>Your holdings: the plan</h2>
+  return `${ordersCard()}<section class="card"><h2>Your holdings: the plan</h2>
     <p class="small muted">Every holding has a stop that only moves up (highest price minus 2.5× its average daily range), so a winner keeps its gains.
       Holdings bought from a setup also have a target and a time limit.</p>
     ${plan.map((h) => `<div class="item">
@@ -313,6 +320,7 @@ function portfolio() {
         ${fact("Trend", esc(h.trend || "—"))}
         ${fact("Trait score", h.percentile != null ? `beats ${h.percentile}% of stocks` : "—")}
       </div>
+      ${planButton(h)}
       ${h.signals?.length ? `<details><summary>Chart signals</summary><ul class="small">${h.signals.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></details>` : ""}
     </div>`).join("") || `<p class="muted">No holdings.</p>`}
   </section>
@@ -476,6 +484,135 @@ function bindSettings() {
   }));
 }
 
+// ---------------------------------------------------------------- order buttons
+// Buy / Sell / Trim send a sealed order to the "Place order" workflow, which checks it and places it at Schwab.
+// Only your brokerage (cash) account is ever used: margin accounts never get a button.
+const SENT = "sbOrdersSent";
+const tradeAcct = () => (D.trade?.accounts || [])[0] || null;
+const setupFor = (sym) => (D.setups || []).find((s) => s.symbol === sym);
+const heldIn = (sym) => tradeAcct()?.held?.[sym] || null;
+const sellLimit = (price) => Math.floor(price * 0.997 * 100) / 100;
+
+function sentOrders() {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(SENT) || "[]"); } catch { /* ignore */ }
+  const done = new Set((D?.trade?.recent || []).map((r) => r.id));
+  return list.filter((o) => !done.has(o.id) && Date.now() - o.at < 15 * 60_000);
+}
+
+function buyButton(sym) {
+  const s = setupFor(sym), a = tradeAcct();
+  if (!s || !a || s.held || a.botSymbols?.includes(sym)) return "";
+  return `<div class="order-row"><button class="btn small primary" data-order="buy" data-sym="${esc(sym)}">Buy ${esc(sym)}…</button></div>`;
+}
+
+function planButton(h) {
+  if (h.action === "add") return buyButton(h.symbol).replace(`>Buy ${esc(h.symbol)}…<`, `>Buy more ${esc(h.symbol)}…<`);
+  if (h.action !== "sell" && h.action !== "trim") return "";
+  if (!tradeAcct()) return "";
+  if (tradeAcct().botSymbols?.includes(h.symbol)) return `<p class="small muted">The auto-trader manages its own ${esc(h.symbol)} shares.</p>`;
+  if (!heldIn(h.symbol)) return `<p class="small muted">Not held in your brokerage account, so no button: the app never trades in margin.</p>`;
+  return `<div class="order-row"><button class="btn small ${h.action === "sell" ? "danger" : ""}" data-order="${h.action}" data-sym="${esc(h.symbol)}">
+    ${h.action === "sell" ? "Sell" : "Trim"} ${esc(h.symbol)}…</button></div>`;
+}
+
+const STATUS = { FILLED: ["Filled", "add"], WORKING: ["Working", "hold"], QUEUED: ["Queued", "hold"], ACCEPTED: ["Working", "hold"],
+  PENDING_ACTIVATION: ["Working", "hold"], AWAITING_PARENT_ORDER: ["Working", "hold"], CANCELED: ["Cancelled", "keep"],
+  EXPIRED: ["Expired, not filled", "keep"], REJECTED: ["Rejected", "sell"], REPLACED: ["Replaced", "keep"] };
+
+function ordersCard(onlyIfAny = false) {
+  const sent = sentOrders(), recent = (D.trade?.recent || []).slice(0, 8);
+  if (onlyIfAny && !sent.length && !recent.some((r) => Date.now() / 1000 - r.at < 86400)) return "";
+  const a = tradeAcct();
+  const rows = sent.map((o) => `<div class="item"><div class="item-head"><span><span class="sym">${esc(o.symbol)}</span>
+      <span class="small muted">${esc(o.kind)} ${o.qty}</span></span>${chip("hold", "Sending to Schwab…")}</div>
+      <p class="small muted">Takes about a minute to place, then the app refreshes.</p></div>`).join("")
+    + recent.map((r) => {
+      const [word, cls] = r.status === "placed" || r.status === "error"
+        ? (STATUS[r.schwabStatus] || ["Placed", "add"]) : ["Not placed", "sell"];
+      return `<div class="item"><div class="item-head"><span><span class="sym">${esc(r.symbol || "—")}</span>
+        <span class="small muted">${esc(r.kind || "")} ${r.qty ?? ""} · ${r.at ? ago(r.at) : ""}</span></span>${chip(cls, word)}</div>
+        <p class="small">${esc(r.message || "")}</p>
+        ${(r.notes || []).map((n) => `<p class="small muted">${esc(n)}</p>`).join("")}</div>`;
+    }).join("");
+  return `<section class="card"><h2>Orders from the app</h2>
+    ${a ? `<p class="small muted">Account: <b>${esc(a.name)}</b> · ${whole(a.cash)} settled cash to spend. Margin is never used.</p>`
+      : `<p class="small warn">No brokerage (cash) account found, so the order buttons are off. The app never trades in margin.</p>`}
+    ${rows || `<p class="muted small">None yet. Tap Buy, Sell or Trim on a setup or holding.</p>`}</section>`;
+}
+
+function openOrder(kind, sym) {
+  const a = tradeAcct();
+  if (!a) return;
+  let o, intro;
+  if (kind === "buy") {
+    const s = setupFor(sym);
+    if (!s) return;
+    const limit = s.entryHigh, max = Math.floor(a.cash / limit);
+    o = { kind, symbol: sym, limit, stop: s.stop, target: s.target, max, qty: Math.max(0, Math.min(s.shares || 0, max)) };
+    intro = `<p class="small">${esc(s.label)} · ${esc(s.styleLabel || "")}. Limit buy at the top of the buy range, today only.
+      If it fills, Schwab holds the stop and target (good till cancelled) until one of them hits.</p>`;
+  } else {
+    const h = (D.plan || []).find((x) => x.symbol === sym), held = heldIn(sym);
+    if (!h || !held || !h.price) return;
+    const cost = held.avgPrice || 0;
+    o = { kind, symbol: sym, price: h.price, limit: sellLimit(h.price), max: held.qty, planStop: h.stop || null,
+      stop: kind === "trim" ? Math.max(cost, h.stop || 0) || null : null,
+      qty: kind === "trim" ? Math.max(1, Math.floor(held.qty / 2)) : held.qty };
+    intro = `<p class="small">${esc(h.why.join(" "))}</p><p class="small muted">Limit sell about 0.3% under the price (${money(o.limit)} now), today only.
+      Any stop or target orders already open for ${esc(sym)} are cancelled first so the shares can be sold.
+      ${kind === "trim" ? `The shares you keep get a stop at ${money(o.stop)} (your cost or the current stop, whichever is higher).` : ""}</p>`;
+  }
+  const sheet = document.createElement("div");
+  sheet.className = "sheet-back";
+  sheet.innerHTML = `<div class="sheet card" role="dialog" aria-modal="true" aria-label="Confirm order">
+    <div class="item-head"><h2>${kind === "buy" ? "Buy" : kind === "sell" ? "Sell" : "Trim"} ${esc(sym)}</h2>${chip(kind === "buy" ? "buy" : kind, "Real order")}</div>
+    ${intro}
+    <div class="field"><label for="oQty">Shares${kind === "buy" ? ` (cash covers up to ${o.max})` : ` (you hold ${o.max} in this account)`}</label>
+      <input id="oQty" type="number" inputmode="numeric" min="1" max="${o.max}" step="1" value="${o.qty}" style="max-width:120px"></div>
+    <div class="facts" id="oFacts"></div>
+    <p class="small muted">Account: <b>${esc(a.name)}</b>. Schwab checks the order before it's placed. It goes out only 9:30 am–4 pm Eastern.</p>
+    <p class="small warn" id="oMsg"></p>
+    <div class="stack"><button class="btn" id="oCancel">Cancel</button><button class="btn primary" id="oGo">Place order</button></div></div>`;
+  document.body.appendChild(sheet);
+  const qtyEl = $("#oQty", sheet), go = $("#oGo", sheet), msg = $("#oMsg", sheet);
+  const facts = () => {
+    const q = parseInt(qtyEl.value, 10) || 0;
+    $("#oFacts", sheet).innerHTML = kind === "buy"
+      ? `${fact("Limit", money(o.limit))}${fact("Stop", money(o.stop))}${fact("Target", money(o.target))}
+         ${fact("Cost", whole(q * o.limit))}${fact("Risk if stopped", whole(q * (o.limit - o.stop)))}${fact("Gain at target", whole(q * (o.target - o.limit)))}`
+      : `${fact("Price now", money(o.price))}${fact("Limit", money(o.limit))}${fact("About", whole(q * o.limit))}
+         ${kind === "trim" ? fact("Keeps", `${o.max - q} sh`) : ""}`;
+    const bad = !(q >= 1 && q <= o.max);
+    go.disabled = bad;
+    msg.textContent = bad ? (o.max < 1 ? (kind === "buy" ? `Not enough settled cash for 1 share (${whole(a.cash)}).` : "No shares to sell.")
+      : `Use 1 to ${o.max} shares.`) : (!ghToken() ? "Add your GitHub token in Settings first." : "");
+    if (!ghToken()) go.disabled = true;
+  };
+  facts();
+  qtyEl.oninput = facts;
+  const close = () => sheet.remove();
+  $("#oCancel", sheet).onclick = close;
+  sheet.onclick = (e) => { if (e.target === sheet) close(); };
+  go.onclick = async () => {
+    const qty = parseInt(qtyEl.value, 10);
+    go.disabled = true;
+    msg.textContent = "Sending…";
+    const cmd = { kind, id: crypto.randomUUID(), ts: Date.now() / 1000, symbol: sym, qty, accountId: a.id,
+      limit: o.limit, stop: o.stop, target: o.target ?? null, planStop: o.planStop ?? null };
+    try {
+      const env = await seal(cmd, localStorage.getItem("sbPass") || "");
+      await ghDispatch("trade.yml", { command: JSON.stringify(env) });
+    } catch (e) { msg.textContent = e.message; go.disabled = false; return; }
+    const list = sentOrders();
+    list.push({ id: cmd.id, kind, symbol: sym, qty, at: Date.now() });
+    localStorage.setItem(SENT, JSON.stringify(list));
+    close();
+    route();
+    waitForNewData(D.builtAt || 0);
+  };
+}
+
 // ---------------------------------------------------------------- auto-trader
 const WANT = "sbBotWant";
 
@@ -530,7 +667,7 @@ function auto() {
   if (!b) return `<section class="card"><h2>Auto-trader</h2><p class="muted">It appears after the next run.</p></section>`;
   const w = botWant();
   const inTrades = b.positions.reduce((a, p) => a + (p.value || 0), 0);
-  const accts = b.accounts || [];
+  const accts = (b.accounts || []).filter((a) => a.type === "CASH");  // never a margin account
   const acctName = (accts.find((a) => a.id === (w.accountId || b.accountId)) || {}).name;
   return `
   <section class="card">
@@ -554,13 +691,14 @@ function auto() {
 
   <section class="card" id="botControls"><h2>Controls</h2>
     ${!ghToken() ? `<p class="warn small">Add your GitHub token in Settings first: the buttons send your settings through it.</p>` : ""}
-    ${accts.length > 1 ? `<div class="field"><label for="botAcct">Account it trades in</label>
+    ${!accts.length ? `<p class="warn small">No brokerage (cash) account found in your Schwab login. The bot never trades in a margin account.</p>` : ""}
+    ${accts.length ? `<div class="field"><label for="botAcct">Account it trades in (brokerage only, never margin)</label>
       <select id="botAcct" ${b.positions.length || b.pending.length ? "disabled" : ""}>
         <option value="">Choose…</option>
         ${accts.map((a) => `<option value="${esc(a.id)}" ${a.id === w.accountId ? "selected" : ""}>${esc(a.name)} · ${whole(a.cashForTrading)} cash</option>`).join("")}
       </select>
       <p class="small muted">Only the account picked here is ever used. It can be changed only while the bot has no open trades or buy orders.
-        In a margin account it would still spend only real cash, never borrowed money.</p></div>` : ""}
+        Margin accounts aren't offered.</p></div>` : ""}
     <div class="stack"><button class="btn primary" id="botToggle" ${!w.amount ? "disabled" : ""}>${w.enabled ? "Turn off" : "Turn on"}</button></div>
     <p class="small muted">Off = no new buys (unfilled buy orders are cancelled). Open trades keep their stop-loss and target at Schwab.</p>
     <form id="botReset" class="field" style="margin-top:14px">

@@ -1,0 +1,70 @@
+# Places an order you tapped in the app (Buy / Sell / Trim). The order arrives sealed with your
+# passphrase, so the public log shows only random bytes, and only someone who knows the passphrase
+# can make one. The log prints only "placed" or "rejected"; the details show in the app.
+name: Place order
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "Sealed order from the app (not readable without the passphrase)"
+        required: true
+
+permissions:
+  contents: read
+  actions: write        # to start the build that shows the result
+
+concurrency:
+  group: trade          # one order at a time
+  cancel-in-progress: false
+
+jobs:
+  trade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Restore saved state
+        uses: actions/cache/restore@v4
+        with:
+          path: .state/state.enc
+          key: state-${{ github.run_id }}
+          restore-keys: state-
+      - name: Restore latest Schwab login
+        uses: actions/cache/restore@v4
+        with:
+          path: .state/tokens.enc
+          key: tokens-${{ github.run_id }}
+          restore-keys: tokens-
+      - name: Restore the order record
+        uses: actions/cache/restore@v4
+        with:
+          path: .state/orders.enc
+          key: orders-${{ github.run_id }}
+          restore-keys: orders-
+      - name: Place the order
+        run: python trade.py
+        env:
+          TRADE_COMMAND: ${{ inputs.command }}
+          SCHWAB_APP_KEY: ${{ secrets.SCHWAB_APP_KEY }}
+          SCHWAB_APP_SECRET: ${{ secrets.SCHWAB_APP_SECRET }}
+          SCHWAB_CALLBACK_URL: ${{ secrets.SCHWAB_CALLBACK_URL }}
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+          SITE_PASSPHRASE: ${{ secrets.SITE_PASSPHRASE }}
+          SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+      - name: Save the order record
+        if: always() && hashFiles('.state/orders.enc') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .state/orders.enc
+          key: orders-${{ github.run_id }}
+      - name: Show the result in the app
+        if: always()
+        run: gh workflow run build.yml -R "$GITHUB_REPOSITORY" -f mode=quick
+        env:
+          GH_TOKEN: ${{ github.token }}

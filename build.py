@@ -25,7 +25,7 @@ import urllib.request
 from datetime import date, datetime
 from pathlib import Path
 
-from engine import (analytics, bot, collected, config, crypto, market_data, market_health, pipeline, portfolio, schwab_client,
+from engine import (analytics, bot, collected, config, crypto, market_data, market_health, orders, pipeline, portfolio, schwab_client,
                     screener, sectors, storage, swing, token_store)
 
 ROOT = Path(__file__).resolve().parent
@@ -320,6 +320,16 @@ async def run_bot(now: datetime, result: dict, quotes: dict, errors: list) -> di
     was_on = s["enabled"]
     bot.apply_control(s, read_control(), accts, quotes)
     account = next((a for a in accts if a["id"] == s["accountId"]), None)
+    if account and not bot.is_cash(account):  # never trade in a margin account
+        errors.append("auto-trader: its account is a margin account. Pick your brokerage (cash) account on the Auto tab.")
+        account = None
+        if not s["live"]:
+            s["accountId"] = None
+    cash = [a for a in accts if bot.is_cash(a)]
+    if not s["accountId"] and len(cash) == 1 and not (s["live"] and (s["positions"] or s["pending"])):
+        s["accountId"] = cash[0]["id"]  # your one brokerage (cash) account
+        account = cash[0]
+        bot.log(s, f"Trading in {cash[0]['name']}.")
     live = s["live"] and not config.DEMO_MODE
     broker = bot.SchwabBroker(s["accountId"]) if live and account else bot.PaperBroker(quotes, now.date().isoformat())
     if s["live"] and not account and (s["positions"] or s["pending"] or s["enabled"]):
@@ -388,6 +398,13 @@ async def run(mode: str) -> dict:
         except Exception as e:
             traceback.print_exc()
             errors.append(f"auto-trader: {type(e).__name__}: {str(e)[:200]}")
+        try:
+            rec = orders.load()
+            if not config.DEMO_MODE:
+                await orders.refresh_status(rec["recent"])
+            payload["trade"] = orders.phone_view(result.get("accounts") or [], bot.state(), rec)
+        except Exception as e:
+            errors.append(f"orders: {type(e).__name__}: {str(e)[:150]}")
         swing.with_cash(result.get("setups") or [], result["view"]["totals"].get("cash") or 0)
         al = swing.alerts(result["plan"], result.get("setups") or [], quotes, (result.get("budget") or {}).get("maxOpenTrades", 5))
         fresh = swing.new_alerts(al, today)

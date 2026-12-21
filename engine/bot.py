@@ -119,6 +119,10 @@ def read_command(envelope: dict | None, passphrase: str) -> dict | None:
         return None
 
 
+def is_cash(a: dict | None) -> bool:
+    return bool(a) and (a.get("type") or (a.get("trading") or {}).get("type")) == "CASH"
+
+
 def apply_control(s: dict, cmd: dict, accounts: list[dict], quotes: dict) -> None:
     """cmd = the full settings wanted: {ts, enabled, live, accountId, resetId, amount}. Older than the last one: ignored."""
     if not cmd or (cmd.get("ts") or 0) <= (s["control"].get("ts") or 0):
@@ -128,11 +132,14 @@ def apply_control(s: dict, cmd: dict, accounts: list[dict], quotes: dict) -> Non
     s["control"]["ts"] = cmd["ts"]
     ids = {a["id"] for a in accounts}
 
-    want_acct = cmd.get("accountId") or s["accountId"] or (accounts[0]["id"] if len(accounts) == 1 else None)
-    if want_acct != s["accountId"] and want_acct in ids:
-        if s["positions"] or s["pending"]:
-            log(s, "Can't switch accounts while the bot has open trades.", "warn")
-        else:
+    cash_ids = {a["id"] for a in accounts if is_cash(a)}
+    want_acct = cmd.get("accountId") or s["accountId"] or (next(iter(cash_ids)) if len(cash_ids) == 1 else None)
+    if want_acct in ids and want_acct not in cash_ids:
+        log(s, "Only a brokerage (cash) account can be used: the bot never trades in a margin account.", "warn")
+    elif want_acct != s["accountId"] and want_acct in ids:
+        if s["live"] and (s["positions"] or s["pending"]):
+            log(s, "Can't switch accounts while the bot has real trades open.", "warn")
+        else:  # practice trades are pretend: they carry over
             s["accountId"] = want_acct
             log(s, "Account set.")
 
@@ -539,6 +546,8 @@ async def _open_trades(s, broker, today, account, quotes, setups, regime, my_sym
     slots = min(MAX_TRADES, regime_max) - len(s["positions"]) - len(s["pending"])
     if slots <= 0:
         return
+    if not s["accountId"]:
+        return log_once(s, today, "Pick your brokerage (cash) account on the Auto tab: no buys until then.")
     trading = (account or {}).get("trading") or {}
     if trading.get("closingOnly"):
         return log_once(s, today, "Schwab has this account on closing-only: no new buys.")

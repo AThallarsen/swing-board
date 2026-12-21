@@ -292,7 +292,7 @@ async def get_orders(days: int) -> list[dict]:
     return [normalize_order(o) for o in data or []]
 
 
-# --------------------------------------------------------------------------- trading (used only by the auto-trader)
+# --------------------------------------------------------------------------- trading (the auto-trader and the app's order buttons)
 
 async def place_order(account_hash: str, body: dict) -> str:
     """Returns the new order's id (Schwab puts it at the end of the Location header)."""
@@ -325,6 +325,13 @@ async def get_option_chain(symbol: str, from_date: str, to_date: str, strike_cou
 
 async def get_order(account_hash: str, order_id: str) -> dict:
     return await _get(f"{config.TRADER_BASE}/accounts/{account_hash}/orders/{order_id}") or {}
+
+
+async def get_account_orders(account_hash: str, days: int = 60) -> list[dict]:
+    """Raw orders of one account (child orders included), newest first."""
+    now = datetime.now(timezone.utc)
+    return await _get(f"{config.TRADER_BASE}/accounts/{account_hash}/orders", {
+        "fromEnteredTime": _schwab_time(now - timedelta(days=days)), "toEnteredTime": _schwab_time(now)}) or []
 
 
 async def cancel_order(account_hash: str, order_id: str) -> None:

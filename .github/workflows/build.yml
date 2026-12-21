@@ -58,6 +58,12 @@ jobs:
           path: .state/backtest.json
           key: btresult-${{ github.run_id }}
           restore-keys: btresult-
+      - name: Restore the record of orders placed from the app
+        uses: actions/cache/restore@v4
+        with:
+          path: .state/orders.enc
+          key: orders-${{ github.run_id }}
+          restore-keys: orders-
       - name: Restore auto-trader settings from the phone
         uses: actions/cache/restore@v4
         with:

@@ -30,3 +30,10 @@ table.t th { color: var(--text-2); font-weight: 600; }
 details > summary { cursor: pointer; color: var(--text-2); font-size: 13px; margin-top: 8px; }
 .code { font-family: var(--mono); background: var(--surface-2); padding: 8px 10px; border-radius: 8px; overflow-wrap: anywhere; font-size: 12px; }
 .field select { width: 100%; max-width: 100%; box-sizing: border-box; }
+/* order buttons and the confirm sheet */
+.order-row { margin-top: 8px; }
+.btn.danger { background: var(--down); border-color: var(--down); color: #fff; font-weight: 600; }
+.sheet-back { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); display: flex; align-items: flex-end; justify-content: center; z-index: 50; }
+.sheet { width: 100%; max-width: 520px; margin: 0; border-radius: 16px 16px 0 0; padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
+  max-height: 88vh; overflow-y: auto; box-sizing: border-box; }
+@media (min-width: 600px) { .sheet-back { align-items: center; } .sheet { border-radius: 16px; } }
