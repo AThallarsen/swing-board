@@ -1,0 +1,46 @@
+# GitHub often skips or delays scheduled runs, so on market days this one job stays awake
+# and starts a build every 30 minutes until the close. The extra cron times are backups:
+# while one heartbeat runs, another waits (one at a time) and exits at once after the close.
+name: Market-hours heartbeat
+
+on:
+  schedule:
+    - cron: "47 13 * * 1-5"
+    - cron: "17 16 * * 1-5"
+    - cron: "47 18 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  actions: write        # to start the builds
+  contents: read
+
+concurrency:
+  group: heartbeat
+  cancel-in-progress: false
+
+jobs:
+  beat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Start a build every 30 minutes until the close
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          started=$(date +%s)
+          while :; do
+            day=$(TZ=America/New_York date +%u); hm=$(TZ=America/New_York date +%H%M)
+            if [ "$day" -gt 5 ] || [ "$hm" -lt 0855 ] || [ "$hm" -gt 1650 ]; then
+              echo "Outside market hours ($hm ET): done."; exit 0
+            fi
+            busy=$(gh run list -R "$GITHUB_REPOSITORY" -w build.yml -L 5 --json status -q '[.[]|select(.status!="completed")]|length')
+            if [ "$busy" = "0" ]; then
+              gh workflow run build.yml -R "$GITHUB_REPOSITORY" -f mode=auto && echo "$hm ET: build started"
+            else
+              echo "$hm ET: a build is already running"
+            fi
+            if [ $(( $(date +%s) - started )) -gt 19000 ]; then   # near the job time limit: hand over
+              gh workflow run heartbeat.yml -R "$GITHUB_REPOSITORY"; echo "Handed over to a new heartbeat."; exit 0
+            fi
+            sleep 1800
+          done
