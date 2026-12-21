@@ -69,6 +69,8 @@ def test_buy_places_a_bracket_in_the_cash_account():
     oco = body["childOrderStrategies"][0]["childOrderStrategies"]
     assert {c["orderType"] for c in oco} == {"LIMIT", "STOP"}
     assert rec["done"] == [res["id"]]
+    assert body["specialInstruction"] == "ALL_OR_NONE"
+    assert "specialInstruction" not in bot.bracket("XYZ", 1, 50.5, 47.0, 57.0)   # Schwab refuses all-or-none on 1 share
 
 
 def test_margin_account_spends_only_real_cash():

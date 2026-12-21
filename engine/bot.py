@@ -232,9 +232,12 @@ def exit_pair(sym: str, qty: int, stop: float, target: float) -> dict:
 
 def bracket(sym: str, qty: int, limit: float, stop: float, target: float) -> dict:
     """Buy at a limit; once filled, Schwab places the stop + target pair itself."""
-    return {"orderType": "LIMIT", "session": "NORMAL", "price": f"{limit:.2f}", "duration": "DAY",
-            "orderStrategyType": "TRIGGER", "specialInstruction": "ALL_OR_NONE",
+    body = {"orderType": "LIMIT", "session": "NORMAL", "price": f"{limit:.2f}", "duration": "DAY",
+            "orderStrategyType": "TRIGGER",
             "orderLegCollection": _leg("BUY", sym, qty), "childOrderStrategies": [exit_pair(sym, qty, stop, target)]}
+    if qty > 1:  # all-or-none, so the stop + target always match the shares bought (Schwab refuses it on 1 share,
+        body["specialInstruction"] = "ALL_OR_NONE"  # which can't fill partly anyway)
+    return body
 
 
 def market_sell(sym: str, qty: int) -> dict:
