@@ -209,3 +209,16 @@ def test_add_money_keeps_trades_and_record():
     assert s["start"] == 800
     eq = bot.equity(s, {"XYZ": {"price": 49.9}})
     assert round(eq - s["start"], 2) == round(eq - 800, 2)                  # P/L still counts only trading
+
+
+def test_last_check_explains_skipped_setups():
+    s = started(500)
+    pricey = {**SETUP, "symbol": "BIG", "entryLow": 299.0, "entryHigh": 301.0, "entry": 300.0, "stop": 290.0, "target": 320.0}
+    quotes = {"BIG": {"price": 300.0}}
+    asyncio.run(bot.step(s, bot.PaperBroker(quotes, "2026-12-14"), at("2026-12-14", 11), ACCT, quotes, [pricey], {},
+                         "neutral", set(), RULES))
+    assert not s["pending"]
+    assert "none of the 1 setups" in s["scan"]["status"]
+    assert s["scan"]["notes"][0]["symbol"] == "BIG" and "Too expensive" in s["scan"]["notes"][0]["why"]
+    run(s, "2026-12-14", 50.0)                                             # a cheap one in range: it buys
+    assert s["scan"]["status"].startswith("Placed 1 buy")

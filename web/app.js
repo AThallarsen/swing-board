@@ -737,6 +737,12 @@ function auto() {
     ${w.waiting ? `<p class="warn small">Sent. It applies in 1–3 minutes: tap ↻ at the top to check.</p>` : ""}
   </section>
 
+  ${b.start && b.scan?.status ? `<section class="card"><h2>Last check for buys</h2>
+    <p class="small"><b>${esc(b.scan.at || "")}</b> · ${esc(b.scan.status)}</p>
+    ${(b.scan.notes || []).map((n) => `<div class="item"><div class="item-head"><span class="sym">${esc(n.symbol)}</span>${chip("keep", "Skipped")}</div>
+      <p class="small">${esc(n.why)}</p></div>`).join("")}
+    <p class="small muted">It checks at every refresh. Setups outside their buy range aren't listed.</p></section>` : ""}
+
   <section class="card" id="botControls"><h2>Controls</h2>
     ${!ghToken() ? `<p class="warn small">Add your GitHub token in Settings first: the buttons send your settings through it.</p>` : ""}
     ${accts.length ? `<div class="field"><label for="botAcct">Account it trades in</label>
