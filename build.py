@@ -443,7 +443,7 @@ async def run(mode: str) -> dict:
     return payload
 
 
-def stamp_versions(site: Path) -> None:
+def stamp_versions(site: Path) -> str:
     """Add ?v=<hash of the code> to script, style and import links, so phones load new code at once
     instead of a cached copy (GitHub Pages lets browsers keep files for 10 minutes)."""
     import hashlib
@@ -453,7 +453,8 @@ def stamp_versions(site: Path) -> None:
             h.update(f.name.encode()); h.update(f.read_bytes())
     v = h.hexdigest()[:10]
     swaps = {'src="app.js"': f'src="app.js?v={v}"', 'href="styles.css"': f'href="styles.css?v={v}"',
-             'href="swing.css"': f'href="swing.css?v={v}"', 'from "./github.js"': f'from "./github.js?v={v}"'}
+             'href="swing.css"': f'href="swing.css?v={v}"', 'from "./github.js"': f'from "./github.js?v={v}"',
+             '"__APP_VERSION__"': f'"{v}"'}
     for name in ("index.html", "login.html", "app.js"):
         f = site / name
         if f.exists():
@@ -461,19 +462,20 @@ def stamp_versions(site: Path) -> None:
             for a, b in swaps.items():
                 text = text.replace(a, b)
             f.write_text(text)
+    return v
 
 
 def write_site(payload: dict) -> None:
     if SITE.exists():
         shutil.rmtree(SITE)
     shutil.copytree(ROOT / "web", SITE)
-    stamp_versions(SITE)
+    version = stamp_versions(SITE)
     passphrase = config.SITE_PASSPHRASE or ("demo" if config.DEMO_MODE else "")
     if not passphrase:
         sys.exit("SITE_PASSPHRASE is not set: refusing to publish unencrypted data.")
     (SITE / "data.enc.json").write_text(json.dumps(crypto.encrypt_site(payload, passphrase)))
     (SITE / "state.enc").write_bytes(save_state())
-    (SITE / "meta.json").write_text(json.dumps({"builtAt": payload["builtAt"], "mode": payload["mode"]}))
+    (SITE / "meta.json").write_text(json.dumps({"builtAt": payload["builtAt"], "mode": payload["mode"], "v": version}))
     (SITE / ".nojekyll").write_text("")
 
 

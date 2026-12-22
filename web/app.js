@@ -57,8 +57,22 @@ async function decrypt(env, pass) {
   return JSON.parse(new TextDecoder().decode(pt));
 }
 
+// A new version of the app was published: fetch the start page past the browser's cache, then reload into it.
+const APP_VERSION = "__APP_VERSION__";
+async function updateIfNew(meta) {
+  if (!meta?.v || APP_VERSION.startsWith("__") || meta.v === APP_VERSION) return false;
+  if (sessionStorage.getItem("sbUpdatedTo") === meta.v) return false;  // tried once already: don't loop
+  sessionStorage.setItem("sbUpdatedTo", meta.v);
+  try { await fetch("./", { cache: "reload" }); await fetch("index.html", { cache: "reload" }); } catch { /* reload anyway */ }
+  location.reload();
+  return true;
+}
+
 let loadedOnce = false;
 async function load() {
+  if (!loadedOnce) {
+    try { if (await updateIfNew(await (await fetch(`meta.json?t=${Date.now()}`, { cache: "no-store" })).json())) return; } catch { /* offline */ }
+  }
   const pass = localStorage.getItem("sbPass");
   if (!pass) return lockScreen();
   let env;
@@ -166,6 +180,7 @@ function waitForNewData(since) {
   const tick = async () => {
     try {
       const meta = await (await fetch(`meta.json?t=${Date.now()}`, { cache: "no-store" })).json();
+      if (await updateIfNew(meta)) return;
       if ((meta.builtAt || 0) > since && (!full || meta.mode === "full")) { waitTimer = null; btn.disabled = false; return load(); }
     } catch { /* not published yet: keep waiting */ }
     if (Date.now() - started > (full ? 12 : 6) * 60_000) {
