@@ -348,8 +348,8 @@ async def run(mode: str) -> dict:
     today = now.date().isoformat()
     errors: list[str] = []
     login = schwab_client.auth_status() if not config.DEMO_MODE else {"connected": True, "demo": True}
-    if mode == "auto":
-        mode = pick_mode(now)
+    if mode == "auto" or (mode == "quick" and pick_mode(now) == "full"):
+        mode = pick_mode(now)  # a price refresh on a morning with no full analysis yet does the full one
     runs = storage.get("meta", "runs") or {}
     result: dict = {}
     if not login.get("connected"):
@@ -401,6 +401,7 @@ async def run(mode: str) -> dict:
             payload["trade"] = orders.phone_view(result.get("accounts") or [], bot.state(), rec)
         except Exception as e:
             errors.append(f"orders: {type(e).__name__}: {str(e)[:150]}")
+        result["setups"] = swing.live_setups(result.get("setups") or [], quotes)
         swing.with_cash(result.get("setups") or [], result["view"]["totals"].get("cash") or 0)
         al = swing.alerts(result["plan"], result.get("setups") or [], quotes, (result.get("budget") or {}).get("maxOpenTrades", 5))
         fresh = swing.new_alerts(al, today)

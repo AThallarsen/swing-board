@@ -126,3 +126,13 @@ def test_unencrypted_demo_state_left_from_before_the_secrets_is_ignored():
     r = subprocess.run([sys.executable, "build.py", "--mode", "quick"], cwd=ROOT, env=env, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert "starting fresh" in r.stdout
+
+
+def test_live_setups_check_the_price_now():
+    from engine import swing as sw
+    base = {"entryLow": 99.0, "entryHigh": 101.0, "stop": 95.0}
+    setups = [{**base, "symbol": "UP"}, {**base, "symbol": "IN"}, {**base, "symbol": "LOW"}, {**base, "symbol": "OFF"}]
+    quotes = {"UP": {"price": 106.0}, "IN": {"last": 100.0}, "LOW": {"price": 97.0}, "OFF": {"price": 94.0}}
+    out = sw.live_setups(setups, quotes)
+    assert [(s["symbol"], s["zone"]) for s in out] == [("IN", "in"), ("LOW", "below"), ("UP", "above")]  # OFF: under its stop
+    assert out[2]["abovePct"] == 5.0

@@ -153,6 +153,28 @@ def rank_setups(candidates: list[dict], charts: dict, rules: dict, budget: dict,
     return best
 
 
+def live_setups(setups: list[dict], quotes: dict) -> list[dict]:
+    """Check each setup against the price now: in its buy range, below it, above it (missed: don't chase) or under
+    its stop (the idea is off, dropped). Buyable ones first, then the closest to their range."""
+    out = []
+    for s in setups:
+        px = (quotes.get(s["symbol"]) or {}).get("price") or (quotes.get(s["symbol"]) or {}).get("last")
+        s = {**s, "livePrice": px}
+        if not px:
+            s["zone"] = "unknown"
+        elif s.get("stop") and px <= s["stop"]:
+            continue
+        elif px > s["entryHigh"]:
+            s["zone"], s["abovePct"] = "above", round((px / s["entryHigh"] - 1) * 100, 1)
+        elif px < s["entryLow"]:
+            s["zone"] = "below"
+        else:
+            s["zone"] = "in"
+        out.append(s)
+    order = {"in": 0, "below": 1, "unknown": 2, "above": 3}
+    return sorted(out, key=lambda s: (order[s["zone"]], s.get("abovePct") or 0))
+
+
 def with_cash(setups: list[dict], cash: float) -> list[dict]:
     """How many shares your cash covers today (the rules' size can need more than you have)."""
     for s in setups:

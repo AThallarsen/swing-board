@@ -82,6 +82,7 @@ async function load() {
   const firstLoad = !loadedOnce; loadedOnce = true;
   if (firstLoad && !D.demo && Date.now() - asked < 5 * 60_000 && (D.builtAt || 0) * 1000 < asked) waitForNewData(D.builtAt || 0);
   else if (sentOrders().length && !waitTimer) waitForNewData(D.builtAt || 0);  // an order's result isn't in yet
+  else if (firstLoad && !D.demo && ghToken() && marketHours() && Date.now() / 1000 - (D.builtAt || 0) > 35 * 60) refresh();  // stale: GitHub skipped a run
 }
 
 function lockScreen(msg = "") {
@@ -129,6 +130,15 @@ function buildNav() {
 const REFRESH_AT = "sbRefreshAt";
 let waitTimer = null;
 
+function etNow() {  // today's date and minutes since midnight, New York time
+  const f = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit",
+    day: "2-digit", hour: "2-digit", minute: "2-digit", weekday: "short", hourCycle: "h23" }).formatToParts(new Date()).map((x) => [x.type, x.value]));
+  return { date: `${f.year}-${f.month}-${f.day}`, min: +f.hour * 60 + +f.minute, weekday: !["Sat", "Sun"].includes(f.weekday) };
+}
+// The first refresh of a weekday morning (after 9) runs the full analysis: new setups, about 6 minutes.
+const fullDue = () => { const t = etNow(); return t.weekday && t.min >= 540 && D?.fullRunDate !== t.date; };
+const marketHours = () => { const t = etNow(); return t.weekday && t.min >= 9 * 60 && t.min <= 16 * 60 + 30; };
+
 async function refresh() {
   const btn = $("#reload");
   if (!ghToken() || !D || D.demo) { $("#view").innerHTML = `<div class="empty">Loading…</div>`; return load(); }
@@ -150,15 +160,15 @@ async function refresh() {
 
 function waitForNewData(since) {
   clearTimeout(waitTimer);
-  const btn = $("#reload"), started = Date.now();
+  const btn = $("#reload"), started = Date.now(), full = fullDue();
   btn.disabled = true;
-  $("#updated").textContent = "Getting prices… ~2 min";
+  $("#updated").textContent = full ? "Running today's analysis… ~6 min" : "Getting prices… ~2 min";
   const tick = async () => {
     try {
       const meta = await (await fetch(`meta.json?t=${Date.now()}`, { cache: "no-store" })).json();
       if ((meta.builtAt || 0) > since) { waitTimer = null; btn.disabled = false; return load(); }
     } catch { /* not published yet: keep waiting */ }
-    if (Date.now() - started > 6 * 60_000) {
+    if (Date.now() - started > (full ? 12 : 6) * 60_000) {
       waitTimer = null;
       btn.disabled = false;
       $("#updated").textContent = `Updated ${ago(D.builtAt)} · refresh still running, tap ↻ again soon`;
@@ -228,11 +238,22 @@ function home() {
     <p>${regimeLine()}</p>
     <p class="small muted">Risk per trade: ${plain(b.riskPct, 2)} of the account (${whole(b.riskDollars)}), up to ${b.maxOpenTrades ?? "—"} open swing trades.</p>
   </section>
-  <section class="card"><h2>Best setups now</h2>${setupList((D.setups || []).filter((s) => !s.held).slice(0, 5), true)}
+  <section class="card"><h2>Best setups now</h2>${bestNow()}
     <button class="btn small" data-go="trades">All setups →</button></section>
   <section class="card"><h2>This week's top 5</h2>${weekRows((D.week?.picks || []).slice(0, 5), true)}
     <button class="btn small" data-go="week">Full list →</button></section>
   <p class="small muted">Built ${D.builtAt ? ago(D.builtAt) : "—"} (${esc(D.mode)} run). Full analysis: ${esc(D.fullRunDate || "—")}.</p>`;
+}
+
+const ZONE = { in: ["In buy range", "up"], below: ["Below buy range", "up"], above: ["Above buy range", "warn"], unknown: ["No live price", "muted"] };
+
+function bestNow() {
+  const open = (D.setups || []).filter((s) => !s.held);
+  const ready = open.filter((s) => s.zone !== "above").slice(0, 5);
+  const above = open.filter((s) => s.zone === "above").length;
+  return `${ready.length ? setupList(ready, true) : `<p class="muted">None in their buy range right now.</p>`}
+    ${above ? `<p class="small muted">${above} more ran above their buy range: don't chase them. They come back if they pull back into range,
+      and tomorrow morning's analysis finds new ones.</p>` : ""}`;
 }
 
 function setupList(list, compact = false) {
@@ -243,6 +264,8 @@ function setupList(list, compact = false) {
       <span class="pill">${esc(s.style === "short" ? "Short" : "Medium")} · ${esc(s.styleLabel)}</span></div>
     ${earn(s.symbol) ? `<div class="chips">${earn(s.symbol)}${D.earnings[s.symbol].days <= s.maxDays + 1 ? ` <span class="small warn">Reports during this trade's time limit: the auto-trader skips it.</span>` : ""}</div>` : ""}
     <p class="why">${esc(s.label)}${s.quality?.length ? ` <span class="muted">(${esc(s.quality.join(", "))})</span>` : ""}</p>
+    ${s.zone ? `<p class="small"><span class="${ZONE[s.zone][1]}">${ZONE[s.zone][0]}</span>${s.livePrice ? ` · now ${money(s.livePrice)}` : ""}${s.zone === "above"
+      ? ` (${plain(s.abovePct)} over): don't chase it, buy only if it pulls back into range.` : s.zone === "below" ? ": a buy now fills at the lower price." : ""}</p>` : ""}
     <div class="facts">
       ${fact("Buy range", `${money(s.entryLow)}–${money(s.entryHigh)}`)}
       ${fact("Stop", money(s.stop))}
@@ -507,7 +530,7 @@ function sentOrders() {
 
 function buyButton(sym) {
   const s = setupFor(sym), a = tradeAcct();
-  if (!s || !a || s.held || a.botSymbols?.includes(sym)) return "";
+  if (!s || !a || s.held || s.zone === "above" || a.botSymbols?.includes(sym)) return "";
   return `<div class="order-row"><button class="btn small primary" data-order="buy" data-sym="${esc(sym)}">Buy ${esc(sym)}…</button></div>`;
 }
 
