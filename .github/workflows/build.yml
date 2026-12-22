@@ -1,5 +1,5 @@
 # Pulls Schwab data, runs the rules, and publishes the encrypted site to GitHub Pages.
-# The script picks the mode from the Eastern time: the full run once each weekday morning (after 9 am),
+# The script picks the mode from the Eastern time: the full run once each weekday morning (9:31 am, after the open),
 # quick price checks the rest of the day, and grading after Friday's close.
 name: Build and deploy
 

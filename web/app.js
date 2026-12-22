@@ -135,8 +135,8 @@ function etNow() {  // today's date and minutes since midnight, New York time
     day: "2-digit", hour: "2-digit", minute: "2-digit", weekday: "short", hourCycle: "h23" }).formatToParts(new Date()).map((x) => [x.type, x.value]));
   return { date: `${f.year}-${f.month}-${f.day}`, min: +f.hour * 60 + +f.minute, weekday: !["Sat", "Sun"].includes(f.weekday) };
 }
-// The first refresh of a weekday morning (after 9) runs the full analysis: new setups, about 6 minutes.
-const fullDue = () => { const t = etNow(); return t.weekday && t.min >= 540 && D?.fullRunDate !== t.date; };
+// The full analysis runs by itself at 9:31 am Eastern. If it hasn't yet today, the next refresh runs it (~6 min).
+const fullDue = () => { const t = etNow(); return !D?.demo && t.weekday && t.min >= 9 * 60 + 31 && D?.fullRunDate !== t.date; };
 const marketHours = () => { const t = etNow(); return t.weekday && t.min >= 9 * 60 && t.min <= 16 * 60 + 30; };
 
 async function refresh() {
@@ -166,7 +166,7 @@ function waitForNewData(since) {
   const tick = async () => {
     try {
       const meta = await (await fetch(`meta.json?t=${Date.now()}`, { cache: "no-store" })).json();
-      if ((meta.builtAt || 0) > since) { waitTimer = null; btn.disabled = false; return load(); }
+      if ((meta.builtAt || 0) > since && (!full || meta.mode === "full")) { waitTimer = null; btn.disabled = false; return load(); }
     } catch { /* not published yet: keep waiting */ }
     if (Date.now() - started > (full ? 12 : 6) * 60_000) {
       waitTimer = null;
@@ -473,8 +473,9 @@ function settings() {
     <p class="small muted">Stored only on this device. It can start this repo's workflows and nothing else.</p></section>
   <section class="card"><h2>Run now</h2>
     <div class="stack"><button class="btn" data-run="full">◆ Full analysis (~8 min)</button></div>
-    <p class="small muted">Normally it runs by itself: the full analysis each weekday morning and price checks every 30 minutes until the close.
-      For fresh prices any time, tap ↻ at the top: it pulls them from Schwab and shows them in about 2 minutes.</p></section>
+    <p class="small muted">Normally it runs by itself: the full analysis at 9:31 am each weekday and price checks every 30 minutes until the close.
+      For fresh prices any time, tap ↻ at the top: it pulls them from Schwab and shows them in about 2 minutes
+      (about 6 if today's 9:31 analysis hasn't run yet: then it runs that first).</p></section>
   <section class="card"><h2>Data collection</h2>${collectedCard()}</section>
   <section class="card"><h2>This device</h2><button id="forget" class="btn">Lock (forget the passphrase)</button></section>`;
 }

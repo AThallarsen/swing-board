@@ -77,10 +77,13 @@ def save_state() -> bytes:
     return blob
 
 
+FULL_AT = 9 * 60 + 31   # the day's full analysis: 9:31 am Eastern, just after the open
+
+
 def pick_mode(now: datetime) -> str:
     st = storage.get("meta", "runs") or {}
     today = now.date().isoformat()
-    if now.weekday() < 5 and now.hour * 60 + now.minute >= 9 * 60 and st.get("lastFull") != today:
+    if now.weekday() < 5 and now.hour * 60 + now.minute >= FULL_AT and st.get("lastFull") != today:
         return "full"
     if now.weekday() == 4 and now.hour * 60 + now.minute >= 16 * 60 + 15 and st.get("lastGrade") != today:
         return "grade"
@@ -349,7 +352,7 @@ async def run(mode: str) -> dict:
     errors: list[str] = []
     login = schwab_client.auth_status() if not config.DEMO_MODE else {"connected": True, "demo": True}
     if mode == "auto" or (mode == "quick" and pick_mode(now) == "full"):
-        mode = pick_mode(now)  # a price refresh on a morning with no full analysis yet does the full one
+        mode = pick_mode(now)  # the full analysis at 9:31; a price refresh does it too if it hasn't run yet today
     runs = storage.get("meta", "runs") or {}
     result: dict = {}
     if not login.get("connected"):

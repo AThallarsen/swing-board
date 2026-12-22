@@ -32,20 +32,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Starts a build at :01 and :31 past each hour, Eastern time. The 9:31 one runs the full analysis
+          # (build.py picks the mode from the time), the rest update prices. A busy build is waited on, not skipped.
           started=$(date +%s)
           while :; do
             day=$(TZ=America/New_York date +%u); hm=$(TZ=America/New_York date +%H%M)
             if [ "$day" -gt 5 ] || [ "$hm" -lt 0855 ] || [ "$hm" -gt 1650 ]; then
               echo "Outside market hours ($hm ET): done."; exit 0
             fi
-            busy=$(gh run list -R "$GITHUB_REPOSITORY" -w build.yml -L 5 --json status -q '[.[]|select(.status!="completed")]|length')
-            if [ "$busy" = "0" ]; then
-              gh workflow run build.yml -R "$GITHUB_REPOSITORY" -f mode=auto && echo "$hm ET: build started"
-            else
-              echo "$hm ET: a build is already running"
-            fi
-            if [ $(( $(date +%s) - started )) -gt 19000 ]; then   # near the job time limit: hand over
+            m=$((10#$(TZ=America/New_York date +%M))); s=$((10#$(TZ=America/New_York date +%S)))
+            wait=$(( ( (m < 1 ? 1 - m : m < 31 ? 31 - m : 61 - m) * 60 ) - s ))
+            [ "$wait" -gt 0 ] && sleep "$wait"
+            hm=$(TZ=America/New_York date +%H%M)
+            [ "$hm" -gt 1650 ] && { echo "Past the close: done."; exit 0; }
+            for try in $(seq 1 12); do
+              busy=$(gh run list -R "$GITHUB_REPOSITORY" -w build.yml -L 5 --json status -q '[.[]|select(.status!="completed")]|length')
+              [ "$busy" = "0" ] && break
+              echo "$hm ET: a build is running, waiting"; sleep 60
+            done
+            gh workflow run build.yml -R "$GITHUB_REPOSITORY" -f mode=auto && echo "$(TZ=America/New_York date +%H%M) ET: build started"
+            if [ $(( $(date +%s) - started )) -gt 18500 ]; then   # near the job time limit: hand over
               gh workflow run heartbeat.yml -R "$GITHUB_REPOSITORY"; echo "Handed over to a new heartbeat."; exit 0
             fi
-            sleep 1800
+            sleep 90
           done

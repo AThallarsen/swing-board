@@ -136,3 +136,16 @@ def test_live_setups_check_the_price_now():
     out = sw.live_setups(setups, quotes)
     assert [(s["symbol"], s["zone"]) for s in out] == [("IN", "in"), ("LOW", "below"), ("UP", "above")]  # OFF: under its stop
     assert out[2]["abovePct"] == 5.0
+
+
+def test_full_analysis_runs_at_931():
+    import build
+    from datetime import datetime
+    from engine import storage
+    storage.put("meta", {"date": "x"}, "last_full")
+    storage.put("meta", {"lastFull": "2026-12-21"}, "runs")
+    et = build.ET
+    assert build.pick_mode(datetime(2026, 12, 22, 9, 30, tzinfo=et)) == "quick"
+    assert build.pick_mode(datetime(2026, 12, 22, 9, 31, tzinfo=et)) == "full"
+    storage.put("meta", {"lastFull": "2026-12-22"}, "runs")
+    assert build.pick_mode(datetime(2026, 12, 22, 10, 1, tzinfo=et)) == "quick"

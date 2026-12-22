@@ -86,8 +86,8 @@ Setups, the weekly list, "Do this" and your holdings' plan have **Buy**, **Sell*
 
 | When | What runs |
 |---|---|
-| First run after 9:00 | **Full**: account, market, universe scan, setups, holding plans. About 5 minutes. |
-| Every 30 minutes, about 9:00–5:00 | **Quick**: fresh prices, stops and alerts. A heartbeat job starts these, since GitHub often skips its own schedule. Tap ↻ in the app for one any time (about 2 minutes). |
+| 9:31 (just after the open) | **Full**: account, market, universe scan, setups, holding plans. About 5 minutes. |
+| Every 30 minutes, about 9:00–5:00 | **Quick**: fresh prices, stops and alerts. A heartbeat job starts these, since GitHub often skips its own schedule. Tap ↻ in the app for one any time (about 2 minutes; if the 9:31 analysis hasn't run yet that day, ↻ runs it first, about 6). |
 | Friday after 4:15 | **Grade**: weekly list, setups and predictions. |
 | After the close | **Collect**: option snapshots, earnings dates, index levels. |
 | Saturday | **Tune**: backtest report (changes paused). |
