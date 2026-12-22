@@ -317,6 +317,12 @@ def read_control() -> dict | None:
     return bot.read_command(env, config.SITE_PASSPHRASE or ("demo" if config.DEMO_MODE else ""))
 
 
+def top_sectors() -> list[str]:
+    """The strongest sectors on this morning's sector board, best first."""
+    rows = (storage.get("meta", "last_full") or {}).get("sectorBoard") or []
+    return [r["sector"] for r in sorted((r for r in rows if r.get("rank")), key=lambda r: r["rank"])]
+
+
 async def run_bot(now: datetime, result: dict, quotes: dict, errors: list) -> dict:
     s = bot.state()
     accts = result.get("accounts") or []
@@ -336,7 +342,8 @@ async def run_bot(now: datetime, result: dict, quotes: dict, errors: list) -> di
     else:
         errors.extend(await bot.step(s, broker, now, account, quotes, result.get("setups") or [], result.get("charts") or {},
                                      result.get("regime") or "neutral", set(result.get("mine") or []),
-                                     swing.active_rules()["rules"], COLLECTED.get("earnings") or {}))
+                                     swing.active_rules()["rules"], COLLECTED.get("earnings") or {},
+                                     top_sectors=top_sectors()))
     if was_on and not s["enabled"] or (not s["enabled"] and s["pending"]):
         await bot.turn_off_cleanup(s, broker, errors)
     bot.save(s)

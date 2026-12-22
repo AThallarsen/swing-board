@@ -39,7 +39,10 @@ TRADE_END = 15 * 60 + 50      # ... or the last 10
 PDT_LIMIT_VALUE = 25_000
 SANITY_MULTIPLE = 4       # if the bot's money ever reads 4x the start, something is wrong: pause
 KILL_DRAWDOWN = 0.10      # down 10% from its best since the last reset: stop new buys until you turn it back on
-ONE_PER_SECTOR = True     # never two open trades in the same sector
+ONE_PER_SECTOR = True     # one trade per sector ...
+TOP_SECTOR_TRADES = 2     # ... except 2 in each of the day's strongest sectors on the sector board
+TOP_SECTORS = 3
+SECTOR_RISK_PCT = 4.0     # and never more than 4% of its money at risk in one sector
 WORKING = {"AWAITING_PARENT_ORDER", "AWAITING_CONDITION", "AWAITING_STOP_CONDITION", "AWAITING_MANUAL_REVIEW",
            "ACCEPTED", "AWAITING_UR_OUT", "PENDING_ACTIVATION", "QUEUED", "WORKING", "AWAITING_RELEASE_TIME",
            "PENDING_ACKNOWLEDGEMENT", "PENDING_CANCEL", "PENDING_REPLACE", "NEW"}
@@ -387,7 +390,8 @@ class PaperBroker:
 # --------------------------------------------------------------------------- one run
 
 async def step(s: dict, broker, now: datetime, account: dict | None, quotes: dict, setups: list[dict], charts: dict,
-               regime: str, my_symbols: set[str], rules: dict, earnings: dict | None = None) -> list[str]:
+               regime: str, my_symbols: set[str], rules: dict, earnings: dict | None = None,
+               top_sectors: list[str] | None = None) -> list[str]:
     """Settle money, follow orders, manage open trades, and (if on) open new ones. Returns errors to show."""
     errors: list[str] = []
     today = now.date().isoformat()
@@ -427,7 +431,8 @@ async def step(s: dict, broker, now: datetime, account: dict | None, quotes: dic
     elif not window:
         s["scan"]["status"] = "Outside its buying hours (9:45 am–3:50 pm Eastern on trading days)."
     else:
-        await _open_trades(s, broker, today, account, quotes, setups, regime, my_symbols, errors, earnings or {})
+        await _open_trades(s, broker, today, account, quotes, setups, regime, my_symbols, errors, earnings or {},
+                           top_sectors or [])
 
     hist = [h for h in s["equityHistory"] if h["date"] != today]
     s["equityHistory"] = (hist + [{"date": today, "equity": equity(s, quotes)}])[-400:]
@@ -572,7 +577,14 @@ async def _cancel_exits(broker, p) -> bool:
     return not still and not pending
 
 
-async def _open_trades(s, broker, today, account, quotes, setups, regime, my_symbols, errors, earnings):
+def sector_room(sector: str | None, top: list[str]) -> int:
+    """How many trades a sector may hold at once: 2 in the day's strongest sectors, 1 elsewhere."""
+    if not ONE_PER_SECTOR or not sector:
+        return 10_000
+    return TOP_SECTOR_TRADES if sector in top[:TOP_SECTORS] else 1
+
+
+async def _open_trades(s, broker, today, account, quotes, setups, regime, my_symbols, errors, earnings, top_sectors=()):
     mult, _ = swing.REGIME_RISK.get(regime, swing.REGIME_RISK["neutral"])  # a weak market still shrinks each trade's size
     most = MAX_TRADES or 10_000
     slots = most - len(s["positions"]) - len(s["pending"])
@@ -595,7 +607,14 @@ async def _open_trades(s, broker, today, account, quotes, setups, regime, my_sym
         scan["status"] = "Paused new buys: 2 day trades in the last 5 days (pattern-day-trader limit is 3)."
         return log_once(s, today, "Paused new buys: 2 day trades in the last 5 days (pattern-day-trader limit is 3).")
     eq = equity(s, quotes)
-    sectors_used = {p.get("sector") for p in list(s["positions"].values()) + list(s["pending"].values()) if p.get("sector")}
+    sector_n: dict[str, int] = {}
+    sector_risk: dict[str, float] = {}
+    for p in list(s["positions"].values()) + list(s["pending"].values()):
+        if p.get("sector"):
+            sector_n[p["sector"]] = sector_n.get(p["sector"], 0) + 1
+            price = p.get("entry") or p.get("limit") or 0
+            sector_risk[p["sector"]] = sector_risk.get(p["sector"], 0) + max(0.0, price - (p.get("stop") or price)) * p["qty"]
+    top = list(top_sectors or [])[:TOP_SECTORS]
     traded_today = {c["symbol"] for c in s["closed"] if c["closed"] == today} | \
                    {p["symbol"] for p in s["positions"].values() if p["since"] == today}
     in_range = 0
@@ -621,8 +640,11 @@ async def _open_trades(s, broker, today, account, quotes, setups, regime, my_sym
         if sym in traded_today:
             skip(sym, "It already traded this today.")
             continue
-        if ONE_PER_SECTOR and st.get("sector") and st["sector"] in sectors_used:
-            skip(sym, f"Same sector ({st['sector']}) as one of its open trades: one per sector.")
+        sec = st.get("sector")
+        if sec and sector_n.get(sec, 0) >= sector_room(sec, top):
+            skip(sym, f"It already holds {sector_n[sec]} {sec} trade{'s' if sector_n[sec] > 1 else ''}: "
+                      + ("the most in one sector (2, a top-3 sector today)." if sec in top else
+                         "one per sector (2 only in the day's 3 strongest sectors)."))
             continue
         if earnings_within(earnings.get(sym), today, st["maxDays"]):
             skip(sym, f"Reports earnings {earnings[sym].get('date')}, inside this trade's {st['maxDays']}-day time limit.")
@@ -638,6 +660,12 @@ async def _open_trades(s, broker, today, account, quotes, setups, regime, my_sym
         risk_dollars = eq * RISK_PCT / 100 * mult
         cap = eq * MAX_POSITION_FRACTION
         qty = math.floor(min(risk_dollars / (limit - st["stop"]), cap / limit, spend / limit))
+        sector_cap = eq * SECTOR_RISK_PCT / 100 - (sector_risk.get(sec, 0) if sec else 0)
+        if sec and qty >= 1 and qty * (limit - st["stop"]) > sector_cap:
+            qty = math.floor(max(0.0, sector_cap) / (limit - st["stop"]))
+            if qty < 1:
+                skip(sym, f"{sec} already has about {SECTOR_RISK_PCT:g}% of its money at risk (the most in one sector).")
+                continue
         if qty < 1:
             if limit > cap:
                 skip(sym, f"Too expensive for its money: 1 share is ${limit:,.2f}, and one trade may use at most a third (${cap:,.0f}).")
@@ -662,8 +690,9 @@ async def _open_trades(s, broker, today, account, quotes, setups, regime, my_sym
             trading["cashForTrading"] = round((trading.get("cashForTrading") or 0) - cost, 2)
         slots -= 1
         bought += 1
-        if st.get("sector"):
-            sectors_used.add(st["sector"])
+        if sec:
+            sector_n[sec] = sector_n.get(sec, 0) + 1
+            sector_risk[sec] = sector_risk.get(sec, 0) + qty * (limit - st["stop"])
         log(s, f"Placed a buy: {qty} {sym} up to ${limit:,.2f} ({st['label'].lower()}), stop ${st['stop']:,.2f}, target ${st['target']:,.2f}.")
     free = "Room for more trades" if MAX_TRADES is None else f"{slots} open slot{'s' if slots != 1 else ''}"
     scan["status"] = (f"Placed {bought} buy{'s' if bought > 1 else ''}." if bought else
@@ -747,7 +776,8 @@ def summary(s: dict, quotes: dict, accounts: list[dict]) -> dict:
         "accounts": [{"id": a["id"], "name": a["name"], "type": (a.get("trading") or {}).get("type"),
                       "cashForTrading": (a.get("trading") or {}).get("cashForTrading")} for a in accounts],
         "rules": {"riskPct": RISK_PCT, "maxTrades": MAX_TRADES, "maxPositionPct": round(MAX_POSITION_FRACTION * 100),
-                  "killDrawdownPct": round(KILL_DRAWDOWN * 100), "onePerSector": ONE_PER_SECTOR, "pdtGuard": config.PDT_GUARD},
+                  "killDrawdownPct": round(KILL_DRAWDOWN * 100), "onePerSector": ONE_PER_SECTOR, "topSectorTrades": TOP_SECTOR_TRADES, "topSectors": TOP_SECTORS,
+                  "sectorRiskPct": SECTOR_RISK_PCT, "pdtGuard": config.PDT_GUARD},
         "peak": s.get("peak"),
         "scan": s.get("scan"),
         "resetAt": s.get("resetAt"),

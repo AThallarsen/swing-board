@@ -804,12 +804,13 @@ function auto() {
     <ul class="small">
       <li>Buys only the app's swing setups, and only while the price is inside the setup's buy range, between 9:45 am and 3:50 pm ET.</li>
       <li>Each trade risks up to ${b.rules.riskPct}% of its money (less in a weak market) and uses at most ${b.rules.maxPositionPct}% of it.
-        ${b.rules.maxTrades ? `Up to ${b.rules.maxTrades} trades at once.` : "No limit on how many trades at once: its cash, the size of each trade and one trade per sector limit it."} No fractional shares.</li>
+        ${b.rules.maxTrades ? `Up to ${b.rules.maxTrades} trades at once.` : "No limit on how many trades at once: its cash, the size of each trade and the sector limits below hold it back."} No fractional shares.</li>
       <li>Every buy carries its own stop-loss and target, held at Schwab (good-till-cancelled). Trades stay protected even if a run is late.</li>
       <li>The stop trails up as the price rises. A trade that runs out of time is sold.</li>
       <li>It never borrows (only the account's real cash, even in a margin account), never touches stocks you own yourself, and waits for sale money to settle (next business day) before reusing it.</li>
       <li>It skips stocks that report earnings during the trade's time limit, and sells before a confirmed report (a stop can't protect against an earnings gap).</li>
-      <li>At most one trade per sector. If its money falls ${b.rules.killDrawdownPct ?? 10}% from its best since the last reset, it stops buying until you turn it back on.</li>
+      <li>One trade per sector, except up to ${b.rules.topSectorTrades ?? 2} in each of the day's ${b.rules.topSectors ?? 3} strongest sectors on the sector board,
+        and never more than ${b.rules.sectorRiskPct ?? 4}% of its money at risk in one sector. If its money falls ${b.rules.killDrawdownPct ?? 10}% from its best since the last reset, it stops buying until you turn it back on.</li>
       <li>Real orders are checked with Schwab's order preview first; a buy that fails the check is never sent.</li>
       ${b.rules.pdtGuard === false ? "" : `<li>Small margin accounts: it stops buying after 2 day trades in 5 days (pattern-day-trader guard, kept until Schwab's handling of the 2026 rule change is confirmed).</li>`}
     </ul>

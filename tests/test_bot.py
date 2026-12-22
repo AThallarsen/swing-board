@@ -231,3 +231,18 @@ def test_no_limit_on_number_of_trades():
     asyncio.run(bot.step(s, bot.PaperBroker(quotes, "2026-12-14"), at("2026-12-14", 11), ACCT, quotes, setups, {},
                          "neutral", set(), RULES))
     assert len(s["pending"]) == 5                       # more than the old limit of 3
+
+
+def test_two_trades_only_in_top_sectors_and_sector_risk_cap():
+    s = started(5000)
+    mk = lambda sym, sec: {**SETUP, "symbol": sym, "sector": sec}
+    setups = [mk("T1", "Tech"), mk("T2", "Tech"), mk("T3", "Tech"), mk("E1", "Energy"), mk("E2", "Energy")]
+    quotes = {x["symbol"]: {"price": 50.0} for x in setups}
+    asyncio.run(bot.step(s, bot.PaperBroker(quotes, "2026-12-14"), at("2026-12-14", 11), ACCT, quotes, setups, {},
+                         "neutral", set(), RULES, top_sectors=["Tech", "Health", "Utilities"]))
+    held = sorted(p["symbol"] for p in s["pending"].values())
+    assert held == ["E1", "T1", "T2"]                   # Tech is top-3: two; Energy isn't: one
+    risk = sum((p["limit"] - p["stop"]) * p["qty"] for p in s["pending"].values() if p["sector"] == "Tech")
+    assert risk <= 5000 * bot.SECTOR_RISK_PCT / 100 + 0.01
+    why = {n["symbol"]: n["why"] for n in s["scan"]["notes"]}
+    assert "most in one sector" in why["T3"] and "one per sector" in why["E2"]
