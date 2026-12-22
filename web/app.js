@@ -804,7 +804,7 @@ function auto() {
     <ul class="small">
       <li>Buys only the app's swing setups, and only while the price is inside the setup's buy range, between 9:45 am and 3:50 pm ET.</li>
       <li>Each trade risks up to ${b.rules.riskPct}% of its money (less in a weak market) and uses at most ${b.rules.maxPositionPct}% of it.
-        Up to ${b.rules.maxTrades} trades at once (fewer when the market grade is low). No fractional shares.</li>
+        ${b.rules.maxTrades ? `Up to ${b.rules.maxTrades} trades at once.` : "No limit on how many trades at once: its cash, the size of each trade and one trade per sector limit it."} No fractional shares.</li>
       <li>Every buy carries its own stop-loss and target, held at Schwab (good-till-cancelled). Trades stay protected even if a run is late.</li>
       <li>The stop trails up as the price rises. A trade that runs out of time is sold.</li>
       <li>It never borrows (only the account's real cash, even in a margin account), never touches stocks you own yourself, and waits for sale money to settle (next business day) before reusing it.</li>

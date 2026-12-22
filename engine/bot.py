@@ -31,7 +31,7 @@ from . import config, crypto, schwab_client, storage, swing
 ET = swing.ET
 
 RISK_PCT = 2.0            # of the bot's money, per trade (scaled down by the market regime)
-MAX_TRADES = 3            # open at once
+MAX_TRADES = None         # no limit on how many trades at once: cash, sizing and one-per-sector limit it
 MAX_POSITION_FRACTION = 1 / 3
 MIN_PRICE = 5.0
 TRADE_START = 9 * 60 + 45     # no orders in the first 15 minutes of the day ...
@@ -573,13 +573,13 @@ async def _cancel_exits(broker, p) -> bool:
 
 
 async def _open_trades(s, broker, today, account, quotes, setups, regime, my_symbols, errors, earnings):
-    mult, regime_max = swing.REGIME_RISK.get(regime, swing.REGIME_RISK["neutral"])
-    most = min(MAX_TRADES, regime_max)
+    mult, _ = swing.REGIME_RISK.get(regime, swing.REGIME_RISK["neutral"])  # a weak market still shrinks each trade's size
+    most = MAX_TRADES or 10_000
     slots = most - len(s["positions"]) - len(s["pending"])
     scan = s.setdefault("scan", {"notes": []})
     notes = scan["notes"]
     if slots <= 0:
-        scan["status"] = f"Full: it holds {most} trades (the most allowed{' in a weak market' if most < MAX_TRADES else ''}). It buys again when one closes."
+        scan["status"] = f"Full: it holds {most} trades (the most allowed). It buys again when one closes."
         return
     if not s["accountId"]:
         scan["status"] = "Pick the account it trades in on the Auto tab: no buys until then."
@@ -665,7 +665,7 @@ async def _open_trades(s, broker, today, account, quotes, setups, regime, my_sym
         if st.get("sector"):
             sectors_used.add(st["sector"])
         log(s, f"Placed a buy: {qty} {sym} up to ${limit:,.2f} ({st['label'].lower()}), stop ${st['stop']:,.2f}, target ${st['target']:,.2f}.")
-    free = f"{slots} open slot{'s' if slots != 1 else ''}"
+    free = "Room for more trades" if MAX_TRADES is None else f"{slots} open slot{'s' if slots != 1 else ''}"
     scan["status"] = (f"Placed {bought} buy{'s' if bought > 1 else ''}." if bought else
                       f"{free}, but none of the {in_range} setups in their buy range passed its rules (below)." if in_range else
                       f"{free}: no setup is in its buy range right now.")

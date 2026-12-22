@@ -222,3 +222,12 @@ def test_last_check_explains_skipped_setups():
     assert s["scan"]["notes"][0]["symbol"] == "BIG" and "Too expensive" in s["scan"]["notes"][0]["why"]
     run(s, "2026-12-14", 50.0)                                             # a cheap one in range: it buys
     assert s["scan"]["status"].startswith("Placed 1 buy")
+
+
+def test_no_limit_on_number_of_trades():
+    s = started(5000)
+    setups = [{**SETUP, "symbol": f"S{i}", "sector": f"Sector {i}"} for i in range(5)]
+    quotes = {x["symbol"]: {"price": 50.0} for x in setups}
+    asyncio.run(bot.step(s, bot.PaperBroker(quotes, "2026-12-14"), at("2026-12-14", 11), ACCT, quotes, setups, {},
+                         "neutral", set(), RULES))
+    assert len(s["pending"]) == 5                       # more than the old limit of 3

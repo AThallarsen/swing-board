@@ -48,7 +48,7 @@ The **Auto** tab lets the app trade a set amount of money in Schwab by itself.
 **How it trades**
 - It only buys the app's swing setups, and only when the price is in the buy range, between 9:45 am and 3:50 pm ET.
 - Each trade risks up to 2% of its money, less when the market is weak.
-- A trade uses at most a third of its money, and it holds at most 3 trades at once. It never buys fractional shares.
+- A trade uses at most a third of its money. There is no limit on how many trades it holds at once: its cash, the size of each trade and one trade per sector limit it. It never buys fractional shares.
 - Each buy is a limit order that, once filled, places its own stop-loss and target at Schwab, good-till-cancelled. Trades stay protected even if GitHub runs late.
 - The stop trails up as the price rises. A trade that hits its time limit is sold at market.
 
