@@ -195,3 +195,17 @@ def test_account_names_use_schwab_nicknames():
     assert account_name("CASH", "12345678", "Individual Brokerage") == "Individual Brokerage ••••5678 (cash)"
     assert account_name("MARGIN", "87654321", "Trading") == "Trading ••••4321 (margin)"
     assert account_name("MARGIN", "87654321") == "Margin ••••4321"
+
+
+def test_add_money_keeps_trades_and_record():
+    s = started(500)
+    run(s, "2026-12-14", 50.0)
+    run(s, "2026-12-14", 49.9, hh=12)                       # a trade is open
+    cash_before, pos_before = s["cash"], dict(s["positions"])
+    bot.apply_control(s, cmd(addId="a1", addAmount=300, dt=1), [ACCT], {})
+    assert s["positions"] == pos_before and s["cash"] == round(cash_before + 300, 2)
+    assert s["start"] == 800 and s["added"] == 300 and s["peak"] >= 800
+    bot.apply_control(s, cmd(addId="a1", addAmount=300, dt=2), [ACCT], {})   # same add again: ignored
+    assert s["start"] == 800
+    eq = bot.equity(s, {"XYZ": {"price": 49.9}})
+    assert round(eq - s["start"], 2) == round(eq - 800, 2)                  # P/L still counts only trading

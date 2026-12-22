@@ -39,6 +39,7 @@ The **Auto** tab lets the app trade a set amount of money in Schwab by itself.
 - If $500 becomes $600, it has $600 to trade with. If it becomes $400, it has $400.
 - Only **Reset** sets the amount back.
 - On Reset, open trades keep running and count inside the new amount.
+- **Add money**: puts more in on top of what it has now. Open trades and its record stay, and the amount added counts as money put in, not profit (the 10% drop guard measures from the new total).
 
 **Off**
 - Turning it off stops new buys and cancels buy orders that haven't filled.

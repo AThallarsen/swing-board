@@ -166,6 +166,10 @@ def apply_control(s: dict, cmd: dict, accounts: list[dict], quotes: dict) -> Non
         else:
             log(s, "Reset needs an amount of at least $50.", "warn")
 
+    if cmd.get("addId") and cmd["addId"] != s["control"].get("addId"):
+        s["control"]["addId"] = cmd["addId"]
+        add_money(s, float(cmd.get("addAmount") or 0))
+
     if "enabled" in cmd and bool(cmd["enabled"]) != s["enabled"]:
         if cmd["enabled"] and not s["start"]:
             log(s, "Set an amount (Reset) before turning the bot on.", "warn")
@@ -184,8 +188,23 @@ def _reset(s: dict, amount: float, quotes: dict, note: str) -> None:
     s["cash"] = round(amount - in_trades - reserved(s) - unsettled_total(s), 2)
     s["closed"], s["equityHistory"], s["paused"] = [], [], None
     s["peak"] = amount
+    s["added"] = 0
     s["resetAt"] = time.time()
     log(s, note + (f" ${in_trades:,.2f} of it is in open trades." if in_trades else ""))
+
+
+def add_money(s: dict, amount: float) -> None:
+    """More money for the bot, on top of what it has now: open trades and its record stay as they are.
+    What you've put in goes up by the same amount, so its profit/loss still shows only what trading made."""
+    if not s["start"]:
+        return log(s, "Set an amount first, then add to it.", "warn")
+    if not 1 <= amount <= 1_000_000:
+        return log(s, "Add at least $1.", "warn")
+    s["cash"] = round(s["cash"] + amount, 2)
+    s["start"] = round(s["start"] + amount, 2)
+    s["peak"] = round((s.get("peak") or s["start"]) + amount, 2)  # the 10% drop guard measures from the new total
+    s["added"] = round((s.get("added") or 0) + amount, 2)
+    log(s, f"Added ${amount:,.2f}. It now has ${s['cash']:,.2f} ready to spend; open trades are unchanged.")
 
 
 # --------------------------------------------------------------------------- brokers
@@ -676,7 +695,8 @@ def summary(s: dict, quotes: dict, accounts: list[dict]) -> dict:
         "closed": closed[:50], "log": s["log"][:60], "equityHistory": s["equityHistory"][-120:],
         "stats": {"trades": len(closed), "wins": len(wins), "winRate": round(len(wins) / len(closed) * 100) if closed else None,
                   "avgR": round(sum(c["r"] or 0 for c in closed) / len(closed), 2) if closed else None},
-        "control": {"ts": s["control"].get("ts"), "resetId": s["control"].get("resetId")},
+        "control": {"ts": s["control"].get("ts"), "resetId": s["control"].get("resetId"), "addId": s["control"].get("addId")},
+        "added": s.get("added") or 0,
         "accounts": [{"id": a["id"], "name": a["name"], "type": (a.get("trading") or {}).get("type"),
                       "cashForTrading": (a.get("trading") or {}).get("cashForTrading")} for a in accounts],
         "rules": {"riskPct": RISK_PCT, "maxTrades": MAX_TRADES, "maxPositionPct": round(MAX_POSITION_FRACTION * 100),

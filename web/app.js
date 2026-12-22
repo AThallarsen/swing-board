@@ -653,7 +653,7 @@ function botWant() {
   // The settings to send next: what the last build applied, plus anything sent since that hasn't been applied yet.
   const b = D.bot || {};
   const applied = { ts: b.control?.ts || 0, enabled: !!b.enabled, live: !!b.live, accountId: b.accountId || null,
-    resetId: b.control?.resetId || null, amount: b.start || null };
+    resetId: b.control?.resetId || null, amount: b.start || null, addId: b.control?.addId || null, addAmount: null };
   try {
     const w = JSON.parse(localStorage.getItem(WANT) || "null");
     if (w && w.ts > applied.ts && Date.now() / 1000 - w.ts < 3600) return { ...w, waiting: true };
@@ -707,7 +707,7 @@ function auto() {
     <div class="item-head"><h2>Auto-trader</h2><span>${botChips(b, w)}</span></div>
     ${b.start ? `<div class="hero-label">Its money now</div>
     <div class="hero num">${money(b.equity)}</div>
-    <div class="num ${tone(b.pnl)}">${signed(b.pnl)} (${pct(b.pnlPct)}) <span class="muted">since you set ${whole(b.start)}</span></div>
+    <div class="num ${tone(b.pnl)}">${signed(b.pnl)} (${pct(b.pnlPct)}) <span class="muted">on ${whole(b.start)} put in${b.added ? ` (incl. ${whole(b.added)} added)` : ""}</span></div>
     <div class="kpis">
       <div class="kpi"><div class="label">Ready to spend</div><div class="value">${money(b.cash)}</div></div>
       <div class="kpi"><div class="label">In trades</div><div class="value">${money(inTrades)}</div></div>
@@ -740,6 +740,13 @@ function auto() {
     </form>
     <p class="small muted">The amount is a running total: wins add to it, losses come out of it. Reset sets it back to the number above
       and clears its record. Open trades keep running and count inside the new amount.</p>
+    ${b.start ? `<form id="botAdd" class="field" style="margin-top:14px">
+      <label for="botAddAmt">Add money (keeps its trades and record)</label>
+      <div class="stack"><input id="botAddAmt" type="number" min="1" step="1" inputmode="decimal" placeholder="200" style="max-width:140px">
+        <button class="btn">Add</button></div>
+    </form>
+    <p class="small muted">Adds to what it has now: open trades stay, and the amount you added counts as money put in, not profit.
+      ${w.live ? "In real-money mode it still spends only cash that's actually in the account." : ""}</p>` : ""}
     <div class="stack" style="margin-top:14px">${w.live
       ? `<button class="btn" id="botLive" data-live="0" ${b.positions.length || b.pending.length ? "disabled" : ""}>Back to practice</button>`
       : `<button class="btn" id="botLive" data-live="1" ${!b.start ? "disabled" : ""}>Switch to real money</button>`}</div>
@@ -810,6 +817,14 @@ function bindAuto() {
     if (!(amount >= 50)) { msg.textContent = "Use at least $50."; return; }
     if (D.bot.start && !confirm(`Reset the bot's money to ${whole(amount)} and clear its record?`)) return;
     go({ amount, resetId: crypto.randomUUID() });
+  };
+  const add = $("#botAdd");
+  if (add) add.onsubmit = (e) => {
+    e.preventDefault();
+    const amount = parseFloat($("#botAddAmt").value);
+    if (!(amount >= 1)) { msg.textContent = "Enter an amount to add."; return; }
+    if (!confirm(`Add ${whole(amount)} to the auto-trader? Open trades and its record stay as they are.`)) return;
+    go({ addAmount: amount, addId: crypto.randomUUID() });
   };
   $("#botLive").onclick = (e) => {
     const live = e.target.dataset.live === "1";
