@@ -37,3 +37,5 @@ details > summary { cursor: pointer; color: var(--text-2); font-size: 13px; marg
 .sheet { width: 100%; max-width: 520px; margin: 0; border-radius: 16px 16px 0 0; padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
   max-height: 88vh; overflow-y: auto; box-sizing: border-box; }
 @media (min-width: 600px) { .sheet-back { align-items: center; } .sheet { border-radius: 16px; } }
+
+.exits-tip { margin-top: 8px; padding: 8px 10px; border-left: 3px solid var(--warn, #c98a00); background: rgba(201,138,0,.08); border-radius: 6px; }

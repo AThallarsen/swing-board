@@ -10,6 +10,7 @@ Hard rules, whatever the phone sends:
 """
 from __future__ import annotations
 
+import asyncio
 import gzip
 import json
 import math
@@ -24,7 +25,7 @@ MAX_AGE = 600              # seconds an order from the phone stays valid
 SELL_DISCOUNT = 0.003      # sell limit = price - 0.3%: fills at once in normal trading, never far below what you saw
 BUY_CAP = 1.03             # refuse a buy limit more than 3% above the live price (stale data or a typo)
 SYMBOL = re.compile(r"^[A-Z][A-Z0-9.\-/]{0,9}$")
-KINDS = ("buy", "sell", "trim")
+KINDS = ("buy", "sell", "trim", "protect")   # protect = replace a holding's stop (and target) orders
 PATH = Path(".state/orders.enc")
 
 
@@ -75,12 +76,42 @@ def open_buy_value(raw: list[dict]) -> float:
     return round(total, 2)
 
 
+def sell_orders(raw: list[dict]) -> dict:
+    """Open sell orders per stock: {sym: {"stop": highest stop price, "target": a limit sell price, "stopQty", "trailing"}}."""
+    out: dict[str, dict] = {}
+
+    def walk(o):
+        legs = o.get("orderLegCollection") or []
+        if o.get("orderStrategyType", "SINGLE") == "SINGLE" and o.get("status") in bot.WORKING and legs \
+                and legs[0].get("instruction") == "SELL":
+            sym = (legs[0].get("instrument") or {}).get("symbol")
+            e = out.setdefault(sym, {"stop": None, "target": None, "stopQty": 0, "trailing": False})
+            qty = o.get("remainingQuantity") or o.get("quantity") or 0
+            typ = o.get("orderType")
+            if typ in ("STOP", "STOP_LIMIT", "TRAILING_STOP", "TRAILING_STOP_LIMIT"):
+                px = float(o.get("stopPrice") or 0) or None
+                e["trailing"] = e["trailing"] or typ.startswith("TRAILING")
+                e["stop"] = max(e["stop"] or 0, px or 0) or e["stop"]
+                e["stopQty"] += qty
+            elif typ == "LIMIT" and o.get("price"):
+                e["target"] = float(o["price"])
+        for c in o.get("childOrderStrategies") or []:
+            walk(c)
+
+    for x in raw or []:
+        walk(x)
+    return out
+
+
 async def subtract_open_buys(accts: list[dict]) -> None:
-    """Take cash promised to open buy orders out of each account's cash-to-spend. If Schwab can't say, spend nothing."""
+    """Take cash promised to open buy orders out of each account's cash-to-spend. If Schwab can't say, spend nothing.
+    Also notes each stock's open sell orders (stop / target), for the plan's "update your sell orders" check."""
     for a in accts:
         t = a.setdefault("trading", {})
         try:
-            t["openBuys"] = open_buy_value(await schwab_client.get_account_orders(a["id"], days=30))
+            raw = await schwab_client.get_account_orders(a["id"], days=60)
+            t["sellOrders"] = sell_orders(raw)
+            t["openBuys"] = open_buy_value(raw)
             t["cashForTrading"] = max(0.0, round((t.get("cashForTrading") or 0) - t["openBuys"], 2))
         except Exception:
             t["cashForTrading"] = 0.0
@@ -109,7 +140,8 @@ def phone_view(accts: list[dict], s: dict, rec: dict) -> dict:
                 continue
             left = qty - bot_held.get(sym, 0)
             if sym and left > 0:
-                held[sym] = {"qty": int(left), "avgPrice": p.get("avgPrice")}
+                held[sym] = {"qty": int(left), "avgPrice": p.get("avgPrice"),
+                             "exits": ((a.get("trading") or {}).get("sellOrders") or {}).get(sym)}
         spendable = max(0.0, ((a.get("trading") or {}).get("cashForTrading") or 0) - bot_cash)
         out.append({"id": a["id"], "name": a["name"], "cash": round(spendable, 2), "held": held,
                     "botSymbols": sorted(bot_held), "margin": a not in cash_accounts(accts)})
@@ -167,6 +199,14 @@ def check(cmd: dict, account: dict | None, quote_price: float | None, view: dict
             return f"You don't hold {sym} in this account."
         if qty > held:
             return f"You hold {held} shares of {sym} in this account."
+        if cmd["kind"] == "protect":
+            stop, target = cmd.get("stop"), cmd.get("target")
+            if not isinstance(stop, (int, float)) or stop <= 0:
+                return "A new stop price is needed."
+            if stop >= quote_price * 0.995:
+                return f"{sym} is at ${quote_price:.2f}, at or under the new stop: sell it instead."
+            if target is not None and (not isinstance(target, (int, float)) or target <= quote_price * 1.001):
+                return f"{sym} is already at or above the target: consider taking the gain instead."
     return None
 
 
@@ -215,7 +255,8 @@ async def execute(cmd: dict, accts: list[dict], s: dict, rec: dict, now: datetim
               "status": "rejected", "orderIds": [], "notes": []}
     price = None
     problem = None
-    if not market_hours(now):
+    protect = isinstance(cmd, dict) and cmd.get("kind") == "protect"   # stop/target orders (GTC) can be replaced any time
+    if not protect and not market_hours(now):
         problem = "The market is closed. Orders from the app go out only 9:30 am–4:00 pm Eastern on trading days."
     else:
         try:
@@ -226,7 +267,7 @@ async def execute(cmd: dict, accts: list[dict], s: dict, rec: dict, now: datetim
         problem = check(cmd, acct, price, view, time.time(), rec["done"])
     if not problem and broker is None:
         broker = bot.SchwabBroker(acct["id"])
-    if not problem and not await broker.market_open(now.date().isoformat()):
+    if not problem and not protect and not await broker.market_open(now.date().isoformat()):
         problem = "The market is closed today."
     if problem:
         result["message"] = problem
@@ -241,6 +282,8 @@ async def execute(cmd: dict, accts: list[dict], s: dict, rec: dict, now: datetim
             result["status"] = "placed"
             result["message"] = (f"Limit buy for {cmd['qty']} {sym} at ${cmd['limit']:.2f} (today only). "
                                  f"When it fills, Schwab holds the stop ${cmd['stop']:.2f} and target ${cmd['target']:.2f}.")
+        elif cmd["kind"] == "protect":
+            await _protect(cmd, acct, view, price, broker, result)
         else:
             await _sell(cmd, acct, view, price, broker, result)
     except Exception as e:
@@ -289,6 +332,43 @@ async def _sell(cmd, acct, view, price, broker, result):
                 result["notes"].append(f"Couldn't place the stop for the other {rest} shares: {str(e)[:120]}")
         else:
             result["notes"].append(f"No stop placed for the other {rest} shares: the price is below both your cost and its stop.")
+
+
+async def _protect(cmd, acct, view, price, broker, result, wait: float = 1.5):
+    """Replace a holding's sell orders: cancel every open sell order for the stock, confirm Schwab shows them gone
+    (so two sets can never be live at once), then place the new stop (with the target, as a pair, if there is one)."""
+    sym, qty, stop, target = cmd["symbol"], cmd["qty"], cmd["stop"], cmd.get("target")
+    result.update(stop=stop, target=target)
+    old = (view["held"][sym].get("exits") or {})
+    ids = working_sells(await schwab_client.get_account_orders(acct["id"], days=60), sym)
+    for oid in ids:
+        await broker.cancel(oid)
+    if ids:
+        for _ in range(8):
+            still = set(ids) & set(working_sells(await schwab_client.get_account_orders(acct["id"], days=60), sym))
+            if not still:
+                break
+            await asyncio.sleep(wait)
+        else:
+            result["status"] = "error"
+            result["message"] = (f"Schwab hasn't finished cancelling the old sell orders for {sym}, so nothing new was placed "
+                                 "(never two sets at once). Check Schwab, then try again in a minute.")
+            return
+        result["notes"].append(f"Cancelled {len(ids)} old sell order{'s' if len(ids) > 1 else ''} for {sym}.")
+    body = bot.exit_pair(sym, qty, stop, target) if target else stop_sell(sym, qty, stop)
+    try:
+        result["orderIds"].append(await broker.place(body))
+    except Exception:
+        if old.get("stop") and old["stop"] < price:  # put the old protection back
+            try:
+                result["orderIds"].append(await broker.place(stop_sell(sym, qty, old["stop"])))
+                result["notes"].append(f"The new orders were refused, so the old stop at ${old['stop']:.2f} was put back.")
+            except Exception:
+                result["notes"].append(f"The new orders were refused and the old stop couldn't be put back: {sym} has no stop. Check Schwab.")
+        raise
+    result["status"] = "placed"
+    result["message"] = (f"{sym}: stop ${stop:.2f}" + (f" and target ${target:.2f} (whichever comes first)" if target else "")
+                         + f" for {qty} shares, good till cancelled.")
 
 
 def _record(rec: dict, cmd, result: dict) -> dict:

@@ -550,8 +550,35 @@ function buyButton(sym) {
   return `<div class="order-row"><button class="btn small primary" data-order="buy" data-sym="${esc(sym)}">Buy ${esc(sym)}…</button></div>`;
 }
 
+// Should this holding's sell orders at Schwab change? Compares them with the plan's stop and target.
+// Never suggests lowering a stop you set higher; trailing stops move on their own, so only their share count is checked.
+function exitsAdvice(h) {
+  const held = heldIn(h.symbol);
+  if (!held || !h.stop || !h.price || !["keep", "add"].includes(h.action)) return null;
+  if (tradeAcct()?.botSymbols?.includes(h.symbol)) return null;
+  const ex = held.exits || {}, why = [];
+  let stop = ex.stop && ex.stop > h.stop ? ex.stop : h.stop;
+  if (stop >= h.price * 0.995) return null;            // the plan says sell, not protect
+  const target = h.target && h.target > h.price * 1.001 ? h.target : null;
+  if (!ex.stop) why.push(`No stop order at Schwab: set one at ${money(stop)}.`);
+  else if (!ex.trailing && h.stop > ex.stop * 1.005) why.push(`Raise the stop from ${money(ex.stop)} to ${money(h.stop)} (the plan's stop has moved up).`);
+  if (ex.stop && (ex.stopQty || 0) < held.qty) why.push(`The stop covers ${ex.stopQty || 0} of your ${held.qty} shares.`);
+  if (target && !ex.target) why.push(`No target order: add a limit sell at ${money(target)}.`);
+  else if (target && ex.target && Math.abs(ex.target / target - 1) > 0.02) why.push(`Move the target from ${money(ex.target)} to ${money(target)}.`);
+  if (ex.trailing) stop = ex.stop;                     // keep your trailing stop's level as the floor if it's replaced
+  return why.length ? { why, stop, target, qty: held.qty, old: ex } : null;
+}
+
+function exitsBlock(h) {
+  const adv = exitsAdvice(h);
+  if (!adv) return "";
+  return `<div class="exits-tip"><p class="small"><b>Update sell orders:</b> ${esc(adv.why.join(" "))}</p>
+    <div class="order-row"><button class="btn small" data-order="protect" data-sym="${esc(h.symbol)}">Update ${esc(h.symbol)} sell orders…</button></div></div>`;
+}
+
 function planButton(h) {
-  if (h.action === "add") return buyButton(h.symbol).replace(`>Buy ${esc(h.symbol)}…<`, `>Buy more ${esc(h.symbol)}…<`);
+  if (h.action === "add") return buyButton(h.symbol).replace(`>Buy ${esc(h.symbol)}…<`, `>Buy more ${esc(h.symbol)}…<`) + exitsBlock(h);
+  if (h.action === "keep") return exitsBlock(h);
   if (h.action !== "sell" && h.action !== "trim") return "";
   if (!tradeAcct()) return "";
   if (tradeAcct().botSymbols?.includes(h.symbol)) return `<p class="small muted">The auto-trader manages its own ${esc(h.symbol)} shares.</p>`;
@@ -569,13 +596,13 @@ function ordersCard(onlyIfAny = false) {
   if (onlyIfAny && !sent.length && !recent.some((r) => Date.now() / 1000 - r.at < 86400)) return "";
   const a = tradeAcct();
   const rows = sent.map((o) => `<div class="item"><div class="item-head"><span><span class="sym">${esc(o.symbol)}</span>
-      <span class="small muted">${esc(o.kind)} ${o.qty}</span></span>${chip("hold", "Sending to Schwab…")}</div>
+      <span class="small muted">${esc(o.kind === "protect" ? "update sell orders," : o.kind)} ${o.qty}</span></span>${chip("hold", "Sending to Schwab…")}</div>
       <p class="small muted">Takes about a minute to place, then the app refreshes.</p></div>`).join("")
     + recent.map((r) => {
       const [word, cls] = r.status === "placed" || r.status === "error"
         ? (STATUS[r.schwabStatus] || ["Placed", "add"]) : ["Not placed", "sell"];
       return `<div class="item"><div class="item-head"><span><span class="sym">${esc(r.symbol || "—")}</span>
-        <span class="small muted">${esc(r.kind || "")} ${r.qty ?? ""} · ${r.at ? ago(r.at) : ""}</span></span>${chip(cls, word)}</div>
+        <span class="small muted">${esc(r.kind === "protect" ? "update sell orders," : r.kind || "")} ${r.qty ?? ""} · ${r.at ? ago(r.at) : ""}</span></span>${chip(cls, word)}</div>
         <p class="small">${esc(r.message || "")}</p>
         ${(r.notes || []).map((n) => `<p class="small muted">${esc(n)}</p>`).join("")}</div>`;
     }).join("");
@@ -593,7 +620,14 @@ function openOrder(kind, sym) {
   const a = tradeAcct();
   if (!a) return;
   let o, intro;
-  if (kind === "buy") {
+  if (kind === "protect") {
+    const h = (D.plan || []).find((x) => x.symbol === sym), adv = h && exitsAdvice(h);
+    if (!adv) return;
+    o = { kind, symbol: sym, price: h.price, stop: adv.stop, target: adv.target, max: adv.qty, qty: adv.qty, old: adv.old };
+    intro = `<p class="small">${esc(adv.why.join(" "))}</p><p class="small muted">This cancels every open sell order for ${esc(sym)} at Schwab,
+      checks they're gone, then places the new stop${adv.target ? " and target as a pair (when one fills, Schwab cancels the other)" : ""},
+      good till cancelled. If Schwab refuses the new orders, your old stop is put back. Works any time, even with the market closed.</p>`;
+  } else if (kind === "buy") {
     const s = setupFor(sym);
     if (!s) return;
     const limit = s.entryHigh, max = Math.floor(a.cash / limit);
@@ -614,31 +648,43 @@ function openOrder(kind, sym) {
   const sheet = document.createElement("div");
   sheet.className = "sheet-back";
   sheet.innerHTML = `<div class="sheet card" role="dialog" aria-modal="true" aria-label="Confirm order">
-    <div class="item-head"><h2>${kind === "buy" ? "Buy" : kind === "sell" ? "Sell" : "Trim"} ${esc(sym)}</h2>${chip(kind === "buy" ? "buy" : kind, "Real order")}</div>
+    <div class="item-head"><h2>${kind === "buy" ? "Buy" : kind === "sell" ? "Sell" : kind === "protect" ? "Update sell orders:" : "Trim"} ${esc(sym)}</h2>${chip(kind === "buy" ? "buy" : kind === "protect" ? "hold" : kind, "Real order")}</div>
     ${intro}
+    ${kind === "protect" ? `<div class="field"><label for="oStop">New stop</label><input id="oStop" type="number" inputmode="decimal" step="0.01" value="${o.stop.toFixed(2)}" style="max-width:120px"></div>
+      <div class="field"><label for="oTarget">New target (leave empty for none)</label><input id="oTarget" type="number" inputmode="decimal" step="0.01" value="${o.target ? o.target.toFixed(2) : ""}" style="max-width:120px"></div>` : ""}
     <div class="field"><label for="oQty">Shares${kind === "buy" ? ` (cash covers up to ${o.max})` : ` (you hold ${o.max} in this account)`}</label>
       <input id="oQty" type="number" inputmode="numeric" min="1" max="${o.max}" step="1" value="${o.qty}" style="max-width:120px"></div>
     <div class="facts" id="oFacts"></div>
-    <p class="small muted">Account: <b>${esc(a.name)}</b>. ${kind === "buy" ? "Paid with real cash only, never borrowed. " : ""}Schwab checks the order before it's placed. It goes out only 9:30 am–4 pm Eastern.</p>
+    <p class="small muted">Account: <b>${esc(a.name)}</b>. ${kind === "buy" ? "Paid with real cash only, never borrowed. " : ""}Schwab checks the order before it's placed.${kind === "protect" ? "" : " It goes out only 9:30 am–4 pm Eastern."}</p>
     <p class="small warn" id="oMsg"></p>
     <div class="stack"><button class="btn" id="oCancel">Cancel</button><button class="btn primary" id="oGo">Place order</button></div></div>`;
   document.body.appendChild(sheet);
   const qtyEl = $("#oQty", sheet), go = $("#oGo", sheet), msg = $("#oMsg", sheet);
   const facts = () => {
     const q = parseInt(qtyEl.value, 10) || 0;
-    $("#oFacts", sheet).innerHTML = kind === "buy"
+    if (kind === "protect") {
+      o.stop = parseFloat($("#oStop", sheet).value) || 0;
+      o.target = parseFloat($("#oTarget", sheet).value) || null;
+    }
+    $("#oFacts", sheet).innerHTML = kind === "protect"
+      ? `${fact("Price now", money(o.price))}${fact("Old stop", o.old.stop ? money(o.old.stop) : "none")}${fact("New stop", money(o.stop))}
+         ${fact("Old target", o.old.target ? money(o.old.target) : "none")}${fact("New target", o.target ? money(o.target) : "none")}
+         ${fact("Locked in at stop", whole(q * o.stop))}`
+      : kind === "buy"
       ? `${fact("Limit", money(o.limit))}${fact("Stop", money(o.stop))}${fact("Target", money(o.target))}
          ${fact("Cost", whole(q * o.limit))}${fact("Risk if stopped", whole(q * (o.limit - o.stop)))}${fact("Gain at target", whole(q * (o.target - o.limit)))}`
       : `${fact("Price now", money(o.price))}${fact("Limit", money(o.limit))}${fact("About", whole(q * o.limit))}
          ${kind === "trim" ? fact("Keeps", `${o.max - q} sh`) : ""}`;
-    const bad = !(q >= 1 && q <= o.max);
+    const badPx = kind === "protect" && !(o.stop > 0 && o.stop < o.price * 0.995 && (!o.target || o.target > o.price * 1.001));
+    const bad = !(q >= 1 && q <= o.max) || badPx;
     go.disabled = bad;
-    msg.textContent = bad ? (o.max < 1 ? (kind === "buy" ? `Not enough cash for 1 share (${whole(a.cash)}). The app never borrows.` : "No shares to sell.")
+    msg.textContent = badPx ? `The stop must be under the price (${money(o.price)}) and the target above it.` : bad ? (o.max < 1 ? (kind === "buy" ? `Not enough cash for 1 share (${whole(a.cash)}). The app never borrows.` : "No shares to sell.")
       : `Use 1 to ${o.max} shares.`) : (!ghToken() ? "Add your GitHub token in Settings first." : "");
     if (!ghToken()) go.disabled = true;
   };
   facts();
   qtyEl.oninput = facts;
+  if (kind === "protect") { $("#oStop", sheet).oninput = facts; $("#oTarget", sheet).oninput = facts; }
   const close = () => sheet.remove();
   $("#oCancel", sheet).onclick = close;
   sheet.onclick = (e) => { if (e.target === sheet) close(); };

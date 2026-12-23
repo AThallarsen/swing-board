@@ -137,3 +137,57 @@ def test_bot_default_account():
     assert bot.default_account([CASH, MARGIN]) == "h-cash"      # the one cash account
     assert bot.default_account([MARGIN]) == "h-margin"          # your only account (cash-only spending)
     assert bot.default_account([MARGIN, {**MARGIN, "id": "m2"}]) is None   # two margin accounts: you pick
+
+
+def _protect(monkeypatch, stuck=False, **kw):
+    br = FakeBroker()
+    base = [{"orderId": 10, "orderStrategyType": "SINGLE", "status": "WORKING", "orderType": "STOP", "stopPrice": 44.0,
+             "quantity": 20, "orderLegCollection": [{"instruction": "SELL", "instrument": {"symbol": "ABC"}}]}]
+
+    async def acct_orders(h, days=60):
+        return [o for o in base if stuck or str(o["orderId"]) not in br.cancelled]
+
+    monkeypatch.setattr(schwab_client, "get_account_orders", acct_orders)
+    accts = [{**CASH, "trading": {**CASH["trading"], "sellOrders": orders.sell_orders(base)}}]
+    cmd = {"kind": "protect", "id": f"p-{time.time()}", "ts": time.time(), "symbol": "ABC", "qty": 20, "accountId": "h-cash",
+           "stop": 46.0, "target": 58.0, **kw}
+    rec = {"done": [], "recent": []}
+    res = asyncio.run(orders.execute(cmd, accts, BOT_OFF, rec, kw.pop("now", OPEN), broker=br))
+    return res, br
+
+
+def test_sell_orders_summary():
+    raw = [{"orderId": 1, "orderStrategyType": "OCO", "status": "WORKING", "childOrderStrategies": [
+        {"orderStrategyType": "SINGLE", "status": "WORKING", "orderType": "STOP", "stopPrice": 44.0, "quantity": 20,
+         "orderLegCollection": [{"instruction": "SELL", "instrument": {"symbol": "ABC"}}]},
+        {"orderStrategyType": "SINGLE", "status": "WORKING", "orderType": "LIMIT", "price": 60.0, "quantity": 20,
+         "orderLegCollection": [{"instruction": "SELL", "instrument": {"symbol": "ABC"}}]}]}]
+    assert orders.sell_orders(raw)["ABC"] == {"stop": 44.0, "target": 60.0, "stopQty": 20, "trailing": False}
+
+
+def test_update_sell_orders_cancels_old_then_places_new_pair(monkeypatch):
+    res, br = _protect(monkeypatch)
+    assert res["status"] == "placed", res
+    assert br.cancelled == ["10"]
+    body = br.placed[0]
+    assert body["orderStrategyType"] == "OCO"
+    legs = {c["orderType"]: c for c in body["childOrderStrategies"]}
+    assert legs["STOP"]["stopPrice"] == "46.00" and legs["LIMIT"]["price"] == "58.00"
+
+
+def test_update_sell_orders_works_after_hours_and_without_target(monkeypatch):
+    res, br = _protect(monkeypatch, target=None, now=datetime(2026, 12, 21, 19, 0, tzinfo=ET))
+    assert res["status"] == "placed" and br.placed[0]["orderType"] == "STOP"
+
+
+def test_update_sell_orders_never_stacks_if_cancel_not_confirmed(monkeypatch):
+    async def no_wait(_):
+        return None
+    monkeypatch.setattr(orders.asyncio, "sleep", no_wait)
+    res, br = _protect(monkeypatch, stuck=True)
+    assert res["status"] == "error" and not br.placed
+
+
+def test_update_sell_orders_refuses_stop_above_price(monkeypatch):
+    res, br = _protect(monkeypatch, stop=50.0)
+    assert res["status"] == "rejected" and "sell it instead" in res["message"] and not br.placed
